@@ -41,7 +41,7 @@ from ..core.repeater import Repeater, RepeatSettings
 from ..platform import get_backend, keys
 from .diagnostics_menu import install_help_menu
 from .picker import PixelPicker
-from .widgets import HotkeyField, KeyCaptureButton
+from .widgets import DurationSpinBox, HotkeyField, KeyCaptureButton, format_duration
 
 log = logging.getLogger(__name__)
 
@@ -72,15 +72,6 @@ class Bridge(QObject):
     count_changed = Signal(int)
     repeater_stopped = Signal(int, object)
     hotkey_recorded = Signal(str, object)
-
-
-def _ms_spin(lo: int, hi: int) -> QSpinBox:
-    s = QSpinBox()
-    s.setRange(lo, hi)
-    s.setSuffix(" ms")
-    s.setSingleStep(5)
-    s.setAccelerated(True)
-    return s
 
 
 NO_HOTKEY_RECORDING = (
@@ -275,30 +266,51 @@ class MainWindow(QMainWindow):
     def _build_times_box(self) -> QGroupBox:
         box = QGroupBox("Tempos")
         form = QFormLayout(box)
-        self.interval_spin = _ms_spin(*LIMITS["interval_ms"])
-        self.hold_spin = _ms_spin(*LIMITS["hold_ms"])
-        form.addRow("Intervalo entre envios:", self.interval_spin)
+        self.interval_spin = DurationSpinBox(*LIMITS["interval_ms"])
+        self.hold_spin = DurationSpinBox(*LIMITS["hold_ms"])
+        self.interval_spin.setToolTip(
+            "Pausa entre soltar a tecla e apertá-la de novo.\n"
+            "Aceita ms, s e min (ex.: 250, 1,5 s, 2 min).\n"
+            f"De {format_duration(LIMITS['interval_ms'][0])} a {format_duration(LIMITS['interval_ms'][1])}."
+        )
+        self.hold_spin.setToolTip(
+            "Quanto tempo a tecla fica pressionada em cada envio.\n"
+            f"De {format_duration(LIMITS['hold_ms'][0])} a {format_duration(LIMITS['hold_ms'][1])}. "
+            f"Abaixo de {timing.WARN_HOLD_MS} ms alguns jogos podem não perceber."
+        )
+        form.addRow("Pausa entre pressionadas:", self.interval_spin)
         form.addRow("Tempo pressionada:", self.hold_spin)
+        self.hold_warn = QLabel(
+            f"⚠ Abaixo de {timing.WARN_HOLD_MS} ms alguns jogos (que leem o teclado a cada quadro) "
+            "podem não perceber a tecla."
+        )
+        self.hold_warn.setWordWrap(True)
+        self.hold_warn.setStyleSheet("color: #b9770e;")
+        self.hold_warn.setVisible(False)
+        form.addRow(self.hold_warn)
         self.cycle_label = QLabel()
+        self.cycle_label.setToolTip("Ciclo completo = tempo pressionada + pausa entre pressionadas.")
         form.addRow("Ciclo efetivo:", self.cycle_label)
         return box
 
     def _build_jitter_box(self) -> QGroupBox:
         box = QGroupBox("Jitter (variação aleatória ±)")
         form = QFormLayout(box)
-        self.interval_jit_spin = _ms_spin(0, 0)
-        self.hold_jit_spin = _ms_spin(0, 0)
-        self.interval_jit_spin.setToolTip("Máximo: 50% do intervalo.")
-        self.hold_jit_spin.setToolTip("Máximo: 50% do tempo pressionada.")
+        self.interval_jit_spin = DurationSpinBox(0, 0)
+        self.hold_jit_spin = DurationSpinBox(0, 0)
+        pct = int(timing.MAX_JITTER_RATIO * 100)
+        self.interval_jit_spin.setToolTip(f"Máximo: {pct}% da pausa entre pressionadas.")
+        self.hold_jit_spin.setToolTip(f"Máximo: {pct}% do tempo pressionada.")
         self.dist_combo = QComboBox()
         for key, label in timing.DISTRIBUTIONS.items():
             self.dist_combo.addItem(label, key)
         self.dist_combo.setToolTip(
             "Uniforme: qualquer valor na faixa.\n"
-            "Gaussiana: valores concentrados perto do base (mais 'humano')."
+            "Gaussiana: valores concentrados perto do base (mais 'humano'), "
+            "sempre dentro da faixa."
         )
         self.defaults_btn = QPushButton("Restaurar padrões")
-        form.addRow("Intervalo ±", self.interval_jit_spin)
+        form.addRow("Pausa ±", self.interval_jit_spin)
         form.addRow("Pressionada ±", self.hold_jit_spin)
         form.addRow("Distribuição:", self.dist_combo)
         form.addRow(self.defaults_btn)
@@ -717,7 +729,13 @@ class MainWindow(QMainWindow):
             self.hold_jit_spin.value(),
         )
         rate = 1000.0 / ((lo + hi) / 2)
-        self.cycle_label.setText(f"{lo:.0f}–{hi:.0f} ms  (~{rate:.1f}/s)")
+        rate_text = f"~{rate:.1f}/s" if rate >= 1 else f"~{rate * 60:.1f}/min"
+        if hi < 10_000:
+            span = f"{lo:.0f}–{hi:.0f} ms"
+        else:
+            span = f"{format_duration(round(lo))}–{format_duration(round(hi))}"
+        self.cycle_label.setText(f"{span}  ({rate_text})")
+        self.hold_warn.setVisible(self.hold_spin.value() < timing.WARN_HOLD_MS)
 
     def _restore_timing_defaults(self) -> None:
         d = Profile()

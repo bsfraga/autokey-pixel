@@ -2,6 +2,7 @@ import pytest
 import json
 
 from autokey_pixel.config.profile import DEFAULT_PROFILE, Profile, ProfileStore
+from autokey_pixel.core import timing
 
 
 def test_defaults():
@@ -13,7 +14,7 @@ def test_normalize_clamps():
     p = Profile(interval_ms=1, hold_ms=99999, interval_jitter_ms=500, hold_jitter_ms=-3,
                 distribution="x", send_mode="y").normalized()
     assert p.interval_ms == 10
-    assert p.hold_ms == 5000
+    assert p.hold_ms == timing.LIMITS["hold_ms"][1]
     assert p.interval_jitter_ms == 5
     assert p.hold_jitter_ms == 0
     assert p.distribution == "uniform"
@@ -127,3 +128,35 @@ def test_windows_reserved_names_are_renamed(tmp_path):
     store = ProfileStore(tmp_path)
     assert store._safe("CON") != "CON"
     assert store._safe("nul.txt").upper() != "NUL.TXT"
+
+
+# ------------------------------------------------------------------ #4: limites
+@pytest.mark.parametrize("field", ["interval_ms", "hold_ms", "repeat_limit"])
+def test_every_limit_is_enforced_at_both_ends(field):
+    lo, hi = timing.LIMITS[field]
+    assert getattr(Profile(**{field: lo - 1}).normalized(), field) == lo
+    assert getattr(Profile(**{field: lo}).normalized(), field) == lo
+    assert getattr(Profile(**{field: hi}).normalized(), field) == hi
+    assert getattr(Profile(**{field: hi + 1}).normalized(), field) == hi
+
+
+def test_jitter_at_the_ceiling_is_kept_and_above_is_cut():
+    p = Profile(interval_ms=100, hold_ms=40, interval_jitter_ms=50, hold_jitter_ms=20).normalized()
+    assert (p.interval_jitter_ms, p.hold_jitter_ms) == (50, 20)
+    p = Profile(interval_ms=100, hold_ms=40, interval_jitter_ms=51, hold_jitter_ms=21).normalized()
+    assert (p.interval_jitter_ms, p.hold_jitter_ms) == (50, 20)
+
+
+def test_old_profile_below_new_minimum_is_adjusted_with_a_warning(tmp_path):
+    """Perfis da v0.1 aceitavam pressionada de 1 ms: carrega ajustando e avisando."""
+    store = ProfileStore(tmp_path)
+    store.profiles_dir.mkdir(parents=True)
+    store._path("antigo").write_text(json.dumps({"hold_ms": 1, "hold_jitter_ms": 0, "interval_ms": 500}))
+    res = store.load_result("antigo")
+    assert res.profile.hold_ms == timing.LIMITS["hold_ms"][0]
+    assert res.profile.interval_ms == 500
+    assert any("hold_ms" in w and "ajustado" in w for w in res.warnings)
+
+
+def test_long_interval_now_allowed():
+    assert Profile(interval_ms=45 * 60_000).normalized().interval_ms == 45 * 60_000
