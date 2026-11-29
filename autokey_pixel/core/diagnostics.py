@@ -31,7 +31,7 @@ Conteúdo
   settings.json         configurações (valores sensíveis removidos)
 
 Privacidade
-  - O nome de usuário nos caminhos é trocado por <usuario>.
+  - A sua pasta pessoal aparece como "~" e qualquer outro nome de usuário nos caminhos é trocado por <usuario>.
   - Nenhuma tecla digitada é registrada, só a tecla configurada para repetir.
   - Os perfis contêm apenas hotkeys, tempos e o nome da tecla.
 
