@@ -16,6 +16,7 @@ log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" 
 USAGE = """AutoKey Pixel
   --diagnostics [CAMINHO]  gera o pacote de diagnóstico (.zip) sem abrir a janela
   --debug                  log detalhado (DEBUG) nesta execução
+  --selftest               confere o pacote (Qt, perfis, plataforma) sem abrir tela
   --version                mostra a versão
 """
 
@@ -24,6 +25,7 @@ USAGE = """AutoKey Pixel
 class Options:
     debug: bool = False
     version: bool = False
+    selftest: bool = False
     help: bool = False
     diagnostics: Path | None | bool = False  # False = não pedido, None = destino padrão
     rest: list[str] | None = None
@@ -39,6 +41,8 @@ def parse_args(args: list[str]) -> Options:
             opts.debug = True
         elif a == "--version":
             opts.version = True
+        elif a == "--selftest":
+            opts.selftest = True
         elif a in ("--help", "-h"):
             opts.help = True
         elif a == "--diagnostics":
@@ -81,6 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     if opts.help:
         _say(USAGE)
         return 0
+
+    if opts.selftest:
+        from .core import selftest  # noqa: PLC0415
+
+        return selftest.run(_say)
 
     logging_setup.setup_logging(level="DEBUG" if opts.debug else None)
     logging_setup.install_exception_hooks()
