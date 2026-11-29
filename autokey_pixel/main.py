@@ -116,6 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         logging_setup.install_qt_message_handler()
         app = QApplication([argv[0], *opts.rest])
         app.setApplicationName("AutoKey Pixel")
+        if sys.platform.startswith("linux"):
+            # No Wayland o app_id da janela tem de ser o mesmo registrado no portal: sem isso o
+            # GNOME recusa o diálogo de permissão ("só o app em foco pode mostrar diálogo").
+            from PySide6.QtGui import QGuiApplication  # noqa: PLC0415
+
+            from .platform.wayland import APP_ID  # noqa: PLC0415
+
+            QGuiApplication.setDesktopFileName(APP_ID)
         info = logging_setup.system_info()
         log.info("Qt iniciado: plataforma=%s, telas=%s", info.get("plataforma_qt"), info.get("telas"))
         window = MainWindow()
