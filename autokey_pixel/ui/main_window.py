@@ -521,6 +521,7 @@ class MainWindow(QMainWindow):
         return None
 
     def _toggle(self) -> None:
+        log.info("Iniciar/parar acionado (hotkey ou botão); repetindo=%s", self.repeater.running)
         if self.repeater.running:
             self._stop()
         else:
@@ -554,6 +555,7 @@ class MainWindow(QMainWindow):
             self._set_running(True)
 
     def _stop(self) -> None:
+        log.info("Parada solicitada (repetindo=%s)", self.repeater.running)
         self.repeater.stop()
 
     def _on_repeater_stopped(self, count: int, error: object) -> None:

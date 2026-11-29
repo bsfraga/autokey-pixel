@@ -16,7 +16,8 @@ from pathlib import Path
 from ..config.profile import config_dir
 from . import logging_setup
 
-_USER_PATH = re.compile(r"(?i)([\\/](?:users|home)[\\/])([^\\/\s\"'<>|:*?]+)")
+# Aceita separadores repetidos: dentro de JSON/repr a barra invertida aparece duplicada (C:\\\\Users\\\\ana).
+_USER_PATH = re.compile(r"(?i)([\\/]+(?:users|home)[\\/]+)([^\\/\s\"'<>|:*?]+)")
 _SENSITIVE_KEY = re.compile(r"(?i)token|secret|password|senha")
 
 README = """Pacote de diagnóstico do AutoKey Pixel
@@ -42,9 +43,21 @@ def redact(text: str, home: Path | str | None = None) -> str:
     """Hide the user's home directory and the user name inside Users/home paths."""
     home_s = str(home if home is not None else Path.home())
     if len(home_s) > 3:
-        for variant in {home_s, home_s.replace("\\", "/"), home_s.replace("/", "\\")}:
+        backslashed = home_s.replace("/", "\\")
+        for variant in {home_s, home_s.replace("\\", "/"), backslashed, backslashed.replace("\\", "\\\\")}:
             text = re.sub(re.escape(variant), "~", text, flags=re.IGNORECASE)
     return _USER_PATH.sub(lambda m: m.group(1) + "<usuario>", text)
+
+
+def redact_obj(obj, home: Path | str | None = None):
+    """Apply :func:`redact` to every string inside nested dicts/lists (before JSON escaping)."""
+    if isinstance(obj, str):
+        return redact(obj, home)
+    if isinstance(obj, dict):
+        return {k: redact_obj(v, home) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [redact_obj(v, home) for v in obj]
+    return obj
 
 
 def _sanitize_settings(raw: str) -> str:
@@ -108,8 +121,8 @@ def create_bundle(dest: Path | None = None, root: Path | None = None, now: datet
 
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("LEIA-ME.txt", README)
-        z.writestr("system.json", redact(json.dumps(logging_setup.system_info(base), indent=2,
-                                                    ensure_ascii=False, default=str)))
+        info = redact_obj(logging_setup.system_info(base))
+        z.writestr("system.json", redact(json.dumps(info, indent=2, ensure_ascii=False, default=str)))
         logs = logging_setup.log_dir(base)
         for path in sorted(logs.glob("*")) if logs.exists() else []:
             if path.is_file():

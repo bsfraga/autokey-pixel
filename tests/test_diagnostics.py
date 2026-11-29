@@ -90,3 +90,22 @@ def test_parse_args():
     assert o.debug and o.diagnostics == Path("x.zip") and o.rest == ["-style", "fusion"]
     assert parse_args(["--diagnostics"]).diagnostics is None
     assert parse_args([]).diagnostics is False
+
+
+def test_redact_handles_json_escaped_backslashes():
+    """Regressão (validação no Windows 11): em JSON a barra invertida aparece duplicada."""
+    escaped = json.dumps({"p": r"C:\Users\tester\AppData\Roaming\AutoKeyPixel"})
+    assert "tester" not in dg.redact(escaped, home=r"C:\Users\tester")
+    assert "tester" not in dg.redact(escaped, home="/nada")  # mesmo sem conhecer a pasta pessoal
+
+
+def test_system_json_does_not_leak_user_name(tmp_path):
+    root = tmp_path / "Users" / "tester" / "AppData" / "Roaming" / "AutoKeyPixel"
+    (root / "logs").mkdir(parents=True)
+    path = dg.create_bundle(tmp_path / "saida", root=root)
+    with zipfile.ZipFile(path) as z:
+        system = z.read("system.json").decode()
+        assert "pasta_de_configuracao" in system and "<usuario>" in system
+        for name in z.namelist():
+            if name.endswith((".json", ".txt", ".log")):
+                assert "tester" not in z.read(name).decode(errors="replace"), name
