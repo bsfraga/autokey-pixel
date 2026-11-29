@@ -1,2 +1,5 @@
 PySide6-Essentials>=6.8,<7
 keyboard==0.13.5; sys_platform == "win32"
+pynput==1.8.1; sys_platform == "linux"
+python-xlib>=0.33; sys_platform == "linux"
+dbus-fast>=2.24; sys_platform == "linux"

@@ -65,6 +65,12 @@ def _ms_spin(lo: int, hi: int) -> QSpinBox:
     return s
 
 
+NO_HOTKEY_RECORDING = (
+    "Neste sistema (Wayland) quem escolhe os atalhos é o ambiente: o programa só sugere uma "
+    "combinação. Troque nas configurações de atalhos do sistema."
+)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, store: ProfileStore | None = None) -> None:
         super().__init__()
@@ -75,6 +81,7 @@ class MainWindow(QMainWindow):
         self.hotkeys = HotkeyManager()
         self.repeater = Repeater(
             send_key=self.backend.send_key,
+            prepare=self.backend.prepare_input,
             on_count=self.bridge.count_changed.emit,
             on_stopped=self.bridge.repeater_stopped.emit,
         )
@@ -126,6 +133,10 @@ class MainWindow(QMainWindow):
             tip = "Não se aplica neste sistema."
             self.mode_scan.setToolTip(tip)
             self.mode_vk.setToolTip(tip)
+        if not caps.hotkey_recording:
+            for field in self._hotkey_fields().values():
+                field.record_btn.setEnabled(False)
+                field.record_btn.setToolTip(NO_HOTKEY_RECORDING)
         if not caps.always_on_top:
             self.on_top_check.setEnabled(False)
             self.on_top_check.setToolTip("Não disponível neste sistema.")
@@ -659,6 +670,10 @@ class MainWindow(QMainWindow):
             self.hotkeys.clear()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            self.backend.shutdown()
+        except Exception:  # noqa: BLE001
+            log.exception("Falha ao encerrar o backend")
         if self._load_failed:
             log.warning("Perfil %s não foi gravado ao fechar: o arquivo original era ilegível.",
                         self.profile_name)

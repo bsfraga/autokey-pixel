@@ -221,7 +221,7 @@ class KeyboardLibEngine(HotkeyEngine):
 
     _ALIASES = {"win": "windows", "esc": "escape"}
 
-    def add(self, combo: str, callback: Callable[[], None]) -> object:
+    def add(self, combo: str, callback: Callable[[], None], name: str = "") -> object:
         kb = _kb()
         parts = [self._ALIASES.get(p, p) for p in (p.strip().lower() for p in combo.split("+")) if p]
         if not parts:
