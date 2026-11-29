@@ -202,10 +202,62 @@ def test_window_on_wayland_disables_recording_and_pixel(app, tmp_path):
     plat.set_backend(WaylandBackend())
     try:
         w = mw.MainWindow(ProfileStore(tmp_path))
-        assert not w.capture_box.isEnabled()  # sem posição/cor ainda
+        assert w.capture_box.isEnabled() and not w.pick_btn.isHidden()  # escolhe o ponto numa captura
         assert w.start_btn.isEnabled()  # RemoteDesktop envia teclas
         assert not w.toggle_field.record_btn.isEnabled()
         assert not w.on_top_check.isEnabled()
         w.close()
     finally:
         plat.set_backend(None)
+
+
+def test_wayland_style_pick_flow(app, tmp_path):
+    """Sem cursor/cor diretos: o botão tira a captura, o seletor abre e o clique vira amostra."""
+    import time
+
+    from PySide6.QtGui import QColor, QImage
+
+    from autokey_pixel import platform as plat
+    from autokey_pixel.platform.base import Capabilities
+    from autokey_pixel.platform.unavailable import UnavailableBackend
+
+    shot = tmp_path / "shot.png"
+    img = QImage(120, 80, QImage.Format_RGB32)
+    img.fill(QColor("#102030"))
+    img.setPixelColor(30, 40, QColor("#ff8040"))
+    assert img.save(str(shot))
+
+    class Picker(UnavailableBackend):
+        def grab_screen(self):
+            return str(shot)
+
+    fake = Picker("fake", "teste")
+    fake.capabilities = Capabilities(send_key=True, hotkeys=True, screen_picker=True)
+    plat.set_backend(fake)
+    try:
+        w = mw.MainWindow(ProfileStore(tmp_path / "cfg"))
+        assert w.capture_box.isEnabled() and not w.pick_btn.isHidden()
+        w.pick_btn.click()
+        end = time.time() + 5
+        while getattr(w, "_picker", None) is None and time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert w._picker is not None
+        w._picker.picked.emit(30, 40)
+        w._picker.close()
+        assert (w.lbl_x.text(), w.lbl_y.text(), w.lbl_hex.text()) == ("30", "40", "#FF8040")
+        w.close()
+    finally:
+        plat.set_backend(None)
+
+
+def test_window_fits_short_screens(app, tmp_path):
+    """Em tela de 768 px o conteúdo rola em vez de ser espremido (rótulos cortados no Fedora)."""
+    from PySide6.QtWidgets import QScrollArea
+
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    scroll = w.centralWidget()
+    assert isinstance(scroll, QScrollArea)
+    assert scroll.minimumSizeHint().height() < 400  # pode ser menor que o conteúdo (~790)
+    assert w._root.sizeHint().height() > 500  # o conteúdo continua inteiro, só rola
+    w.close()
