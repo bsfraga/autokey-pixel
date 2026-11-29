@@ -1,0 +1,100 @@
+name: Release
+
+# Nunca publica sozinho. Um push na main (ou numa tag v*) compila e testa tudo e cria uma
+# Release **em rascunho** com os binários exatos desse build. O dono baixa, roda o checklist
+# (docs/RELEASE_CHECKLIST.md, já copiado para o corpo do rascunho) e publica na página do
+# GitHub. Nada é recompilado na publicação, e `releases/latest` ignora rascunhos, então o
+# auto-update nunca enxerga uma versão que ainda não foi testada.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Decidir se há versão nova
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      needed: ${{ steps.v.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(python3 -c "import re,pathlib; print(re.search(r'__version__ = \"([^\"]+)\"', pathlib.Path('autokey_pixel/__init__.py').read_text()).group(1))")
+          tag="v$ver"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com __version__ ($ver). Esperado: $tag."
+            exit 1
+          fi
+          needed=true
+          # só pula se a versão já foi PUBLICADA; um rascunho existente é refeito com o build novo
+          if is_draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$is_draft" = "false" ]; then
+              needed=false
+              echo "A versão $tag já foi publicada; aumente __version__ para gerar outra." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    uses: ./.github/workflows/build.yml
+
+  draft:
+    name: Criar rascunho da Release
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # só este job escreve: cria o rascunho
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Montar arquivos e SHA256SUMS
+        run: |
+          cd assets
+          rm -f SHA256SUMS
+          ls -l
+          sha256sum AutoKeyPixel.exe AutoKeyPixel-v*-windows.zip AutoKeyPixel-linux-x86_64.AppImage > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Criar (ou refazer) o rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          python3 .github/scripts/release_body.py "$TAG" assets/SHA256SUMS > body.md
+          # um rascunho antigo da mesma versão é substituído: os binários têm de ser os deste commit
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          gh release create "$TAG" assets/AutoKeyPixel.exe assets/AutoKeyPixel-v*-windows.zip \
+            assets/AutoKeyPixel-linux-x86_64.AppImage assets/SHA256SUMS \
+            --draft --target "$GITHUB_SHA" --title "AutoKey Pixel $TAG" --notes-file body.md
+          {
+            echo "### Rascunho criado: $TAG"
+            echo
+            echo "Abra a [página de Releases](${{ github.server_url }}/${{ github.repository }}/releases), baixe os arquivos, rode o checklist e publique."
+            echo
+            echo '```'
+            cat assets/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
