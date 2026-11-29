@@ -212,7 +212,7 @@ def _kb():
 class KeyboardLibEngine(HotkeyEngine):
     """Hotkeys globais pela lib ``keyboard`` (hook de baixo nível do Windows)."""
 
-    def add(self, combo: str, callback: Callable[[], None]) -> object:
+    def add(self, combo: str, callback: Callable[[], None], name: str = "") -> object:
         return _kb().add_hotkey(combo, callback, suppress=False)
 
     def remove(self, handle: object) -> None:

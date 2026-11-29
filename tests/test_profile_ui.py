@@ -193,3 +193,19 @@ def test_conflict_uses_key_id_not_the_localized_name(app, tmp_path):
     w._set_key("e", "E")
     assert w._conflicts_with_hotkey() is None
     w.close()
+
+
+def test_window_on_wayland_disables_recording_and_pixel(app, tmp_path):
+    from autokey_pixel import platform as plat
+    from autokey_pixel.platform.wayland import WaylandBackend
+
+    plat.set_backend(WaylandBackend())
+    try:
+        w = mw.MainWindow(ProfileStore(tmp_path))
+        assert not w.capture_box.isEnabled()  # sem posição/cor ainda
+        assert w.start_btn.isEnabled()  # RemoteDesktop envia teclas
+        assert not w.toggle_field.record_btn.isEnabled()
+        assert not w.on_top_check.isEnabled()
+        w.close()
+    finally:
+        plat.set_backend(None)

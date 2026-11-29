@@ -60,8 +60,10 @@ class Repeater:
         on_stopped: Callable[[int, str | None], None] | None = None,
         rng: random.Random | None = None,
         sleep: Callable[..., bool] = timing.interruptible_sleep,
+        prepare: Callable[[], None] | None = None,
     ) -> None:
         self._send_key = send_key
+        self._prepare = prepare  # ex.: pedir permissão ao sistema antes da primeira tecla
         self._on_count = on_count or (lambda n: None)
         self._on_stopped = on_stopped or (lambda n, err: None)
         self._rng = rng or random.Random()
@@ -100,6 +102,8 @@ class Repeater:
         stats = self.last_stats = TimingStats()
         clock = time.perf_counter
         try:
+            if self._prepare is not None:
+                self._prepare()
             while not should_stop():
                 hold = timing.jitter(s.hold_ms, s.hold_jitter_ms, s.distribution, self._rng)
                 t_down = clock()

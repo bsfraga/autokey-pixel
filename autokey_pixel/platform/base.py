@@ -13,6 +13,7 @@ class Capabilities:
 
     send_key: bool = False
     hotkeys: bool = False
+    hotkey_recording: bool = True  # gravar a combinação no app (no Wayland o sistema escolhe)
     cursor_pos: bool = False  # posição X/Y do cursor (indisponível no Wayland)
     pixel: bool = False  # cor do pixel
     scancode_mode: bool = False  # envio por scan code além de virtual key
@@ -25,8 +26,12 @@ class HotkeyEngine(ABC):
     """Baixo nível: registra combinações globais (``ctrl+shift+c``) e grava uma nova."""
 
     @abstractmethod
-    def add(self, combo: str, callback: Callable[[], None]) -> object:
-        """Registra ``combo``; devolve um identificador para ``remove``."""
+    def add(self, combo: str, callback: Callable[[], None], name: str = "") -> object:
+        """Registra ``combo``; devolve um identificador para ``remove``.
+
+        ``name`` é um identificador estável (capture/toggle/stop) para backends em que o
+        sistema guarda as escolhas do usuário por id (Wayland).
+        """
 
     @abstractmethod
     def remove(self, handle: object) -> None: ...
@@ -67,3 +72,9 @@ class Backend(ABC):
 
     def message_box(self, text: str, title: str = "AutoKey Pixel") -> None:
         """Aviso quando não há console (exe sem janela de terminal)."""
+
+    def prepare_input(self) -> None:
+        """Antes de enviar teclas (Wayland pede permissão ao usuário na primeira vez)."""
+
+    def shutdown(self) -> None:
+        """Ao fechar o app."""
