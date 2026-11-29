@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .core import diagnostics, logging_setup
-from .platform import get_backend
+from .platform import get_backend, x11
 
 log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" com python -m
 
@@ -87,6 +87,13 @@ def main(argv: list[str] | None = None) -> int:
     logging_setup.log_startup(log)
     if opts.diagnostics is not False:
         return run_diagnostics(opts.diagnostics)
+
+    if get_backend().name == "x11":
+        problems = x11.check_environment()
+        if problems:
+            log.error("Ambiente X11 incompleto: %s", problems)
+            _say("O AutoKey Pixel não pode abrir:\n- " + "\n- ".join(problems))
+            return 1
 
     try:
         # Must happen before Qt (or any DPI-aware library) is imported/initialised,
