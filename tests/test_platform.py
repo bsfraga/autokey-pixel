@@ -96,3 +96,65 @@ def test_missing_key_name_is_derived_from_the_key():
     assert Profile.from_dict({"version": 2, "key_id": "space"}).key_name == "Space"
     # com key_name no arquivo, o nome do arquivo vale
     assert Profile.from_dict({"key_vk": 0x46, "key_name": "Efe"}).key_name == "Efe"
+
+
+# --------------------------------------------------- #3: robustez do HotkeyManager
+class _Engine:
+    def __init__(self, bad=(), combo="ctrl+x", fail_read=False):
+        self.bad, self.combo, self.fail_read = set(bad), combo, fail_read
+        self.added, self.removed = [], []
+
+    def add(self, combo, cb, name=""):
+        if combo in self.bad:
+            raise ValueError(f"combinação inválida: {combo}")
+        self.added.append(combo)
+        return combo
+
+    def remove(self, handle):
+        self.removed.append(handle)
+
+    def read_combo(self):
+        if self.fail_read:
+            raise RuntimeError("hook indisponível")
+        return self.combo
+
+
+def test_bad_hotkey_does_not_block_the_next_ones():
+    eng = _Engine(bad={"zzz"})
+    m = HotkeyManager(eng)
+    with pytest.raises(ValueError):
+        m.set("a", "zzz", lambda: None)
+    m.set("b", "f6", lambda: None)
+    assert eng.added == ["f6"] and "a" in m.errors and "b" not in m.errors
+    m.set("a", "", lambda: None)  # limpar o inválido tira o erro
+    assert "a" not in m.errors
+
+
+def test_resume_survives_a_failing_binding():
+    eng = _Engine(bad={"zzz"})
+    m = HotkeyManager(eng)
+    m.pause()
+    m.set("a", "zzz", lambda: None)
+    m.set("b", "f6", lambda: None)
+    m.resume()  # não levanta
+    assert eng.added == ["f6"]
+
+
+def test_record_always_calls_on_done_even_when_reading_fails():
+    import threading
+    done = threading.Event()
+    got = []
+    eng = _Engine(fail_read=True)
+    m = HotkeyManager(eng)
+    m.set("a", "f6", lambda: None)
+    m.record(lambda c: (got.append(c), done.set()))
+    assert done.wait(2) and got == [None]
+    assert eng.added == ["f6", "f6"]  # hotkeys voltaram depois da gravação
+
+
+def test_record_returns_combo_and_esc_cancels():
+    import threading
+    for combo, want in (("Ctrl+X", "ctrl+x"), ("esc", None)):
+        done, got = threading.Event(), []
+        HotkeyManager(_Engine(combo=combo)).record(lambda c: (got.append(c), done.set()))
+        assert done.wait(2) and got == [want]
