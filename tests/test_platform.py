@@ -79,6 +79,15 @@ def test_config_dir_follows_xdg(monkeypatch, tmp_path):
     assert config_dir().name == "AutoKeyPixel" and config_dir().is_absolute()
 
 
+def test_selftest_passes_offscreen(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")  # restaurado ao fim do teste
+    from autokey_pixel.core import selftest
+
+    out = []
+    assert selftest.run(out.append) == 0, out
+    assert out[-1] == "selftest ok"
+
+
 def test_missing_key_name_is_derived_from_the_key():
     # v1 sem key_name: a tela não pode mostrar "E" (o padrão) enquanto o app envia F
     p = Profile.from_dict({"key_vk": 0x46})
@@ -95,7 +104,7 @@ class _Engine:
         self.bad, self.combo, self.fail_read = set(bad), combo, fail_read
         self.added, self.removed = [], []
 
-    def add(self, combo, cb):
+    def add(self, combo, cb, name=""):
         if combo in self.bad:
             raise ValueError(f"combinação inválida: {combo}")
         self.added.append(combo)

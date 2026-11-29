@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .core import diagnostics, logging_setup
-from .platform import get_backend
+from .platform import get_backend, x11
 
 log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" com python -m
 
@@ -17,6 +17,7 @@ USAGE = """AutoKey Pixel
   --diagnostics [CAMINHO]  gera o pacote de diagnóstico (.zip) sem abrir a janela
   --debug                  log detalhado (DEBUG) nesta execução
   --no-update              não consulta nem instala atualizações nesta execução
+  --selftest               confere o pacote (Qt, perfis, plataforma) sem abrir tela
   --version                mostra a versão
 """
 
@@ -26,6 +27,7 @@ class Options:
     debug: bool = False
     version: bool = False
     no_update: bool = False
+    selftest: bool = False
     help: bool = False
     diagnostics: Path | None | bool = False  # False = não pedido, None = destino padrão
     rest: list[str] | None = None
@@ -43,6 +45,8 @@ def parse_args(args: list[str]) -> Options:
             opts.no_update = True
         elif a == "--version":
             opts.version = True
+        elif a == "--selftest":
+            opts.selftest = True
         elif a in ("--help", "-h"):
             opts.help = True
         elif a == "--diagnostics":
@@ -102,6 +106,11 @@ def main(argv: list[str] | None = None) -> int:
         _say(USAGE)
         return 0
 
+    if opts.selftest:
+        from .core import selftest  # noqa: PLC0415
+
+        return selftest.run(_say)
+
     logging_setup.setup_logging(level="DEBUG" if opts.debug else None)
     logging_setup.install_exception_hooks()
     logging_setup.log_startup(log)
@@ -110,6 +119,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if not opts.no_update and _apply_pending_update():
         return 0
+    if get_backend().name == "x11":
+        problems = x11.check_environment()
+        if problems:
+            log.error("Ambiente X11 incompleto: %s", problems)
+            _say("O AutoKey Pixel não pode abrir:\n- " + "\n- ".join(problems))
+            return 1
 
     try:
         # Must happen before Qt (or any DPI-aware library) is imported/initialised,

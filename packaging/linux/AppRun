@@ -1,0 +1,4 @@
+#!/bin/sh
+# Ponto de entrada do AppImage: roda o app empacotado com o PyInstaller.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/autokeypixel/AutoKeyPixel" "$@"
