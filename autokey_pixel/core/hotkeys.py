@@ -1,7 +1,7 @@
-"""Global hotkeys (work with any window focused) via the ``keyboard`` package.
+"""Global hotkeys (work with any window focused).
 
-The package is imported lazily so the rest of the app can be imported on
-systems where it is unavailable (e.g. CI test runners).
+Binding bookkeeping, pause/resume and combination recording live here; the
+actual OS hook comes from the platform backend's ``HotkeyEngine``.
 """
 
 from __future__ import annotations
@@ -10,13 +10,9 @@ import logging
 import threading
 from typing import Callable
 
+from ..platform import HotkeyEngine, get_backend
+
 log = logging.getLogger(__name__)
-
-
-def _kb():
-    import keyboard  # noqa: PLC0415 - lazy on purpose
-
-    return keyboard
 
 
 def normalize(combo: str) -> str:
@@ -24,10 +20,17 @@ def normalize(combo: str) -> str:
 
 
 class HotkeyManager:
-    def __init__(self) -> None:
+    def __init__(self, engine: HotkeyEngine | None = None) -> None:
+        self._engine = engine
         self._bindings: dict[str, tuple[str, Callable[[], None]]] = {}
         self._handles: dict[str, object] = {}
         self._paused = False
+
+    @property
+    def engine(self) -> HotkeyEngine:
+        if self._engine is None:  # lazy: a plataforma só é consultada quando precisa
+            self._engine = get_backend().hotkey_engine()
+        return self._engine
 
     def set(self, name: str, combo: str, callback: Callable[[], None]) -> None:
         """Bind (or rebind) ``name`` to ``combo``. An empty combo just unbinds."""
@@ -59,15 +62,12 @@ class HotkeyManager:
     def _add(self, name: str) -> None:
         combo, cb = self._bindings[name]
         log.debug("Vinculando hotkey %s = %s", name, combo)
-        self._handles[name] = _kb().add_hotkey(combo, cb, suppress=False)
+        self._handles[name] = self.engine.add(combo, cb)
 
     def _remove(self, name: str) -> None:
         handle = self._handles.pop(name, None)
         if handle is not None:
-            try:
-                _kb().remove_hotkey(handle)
-            except (KeyError, ValueError):
-                pass
+            self.engine.remove(handle)
 
     def record(self, on_done: Callable[[str | None], None]) -> None:
         """Wait (in a thread) for the user to press a combination.
@@ -80,7 +80,7 @@ class HotkeyManager:
         def worker() -> None:
             combo: str | None = None
             try:
-                combo = normalize(_kb().read_hotkey(suppress=False))
+                combo = normalize(self.engine.read_combo())
                 log.info("Combinação gravada: %s", combo)
                 if combo in ("esc", "escape"):
                     combo = None

@@ -1,7 +1,7 @@
 [project]
 name = "autokey-pixel"
 version = "0.1.0"
-description = "Repetidor de tecla com jitter e captura de pixel do cursor (Windows)"
+description = "Repetidor de tecla com jitter e captura de pixel do cursor (Windows e Linux)"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 

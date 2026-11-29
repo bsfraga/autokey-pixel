@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from . import win32
+from ..platform import get_backend
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class PixelSample:
 
 def capture() -> PixelSample:
     """Read the cursor position and the screen color at that point."""
-    x, y = win32.get_cursor_pos()
-    r, g, b = win32.get_pixel(x, y)
+    backend = get_backend()
+    x, y = backend.cursor_pos()
+    r, g, b = backend.pixel_at(x, y)
     return PixelSample(x, y, r, g, b, datetime.now())

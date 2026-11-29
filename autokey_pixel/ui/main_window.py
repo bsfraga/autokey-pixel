@@ -30,10 +30,11 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config.profile import DEFAULT_PROFILE, LIMITS, Profile, ProfileStore
-from ..core import pixel, timing, win32
+from ..core import pixel, timing
 from ..core.hotkeys import HotkeyManager
 from ..core.pixel import PixelSample
 from ..core.repeater import Repeater, RepeatSettings
+from ..platform import get_backend, keys
 from .diagnostics_menu import install_help_menu
 from .widgets import HotkeyField, KeyCaptureButton
 
@@ -70,13 +71,15 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("AutoKey Pixel")
         self.store = store or ProfileStore()
         self.bridge = Bridge()
+        self.backend = get_backend()
         self.hotkeys = HotkeyManager()
         self.repeater = Repeater(
-            send_key=win32.send_key,
+            send_key=self.backend.send_key,
             on_count=self.bridge.count_changed.emit,
             on_stopped=self.bridge.repeater_stopped.emit,
         )
-        self.key_vk = 0
+        self.key_id = ""
+        self._loaded_send_mode = "scancode"
         self.key_name = ""
         self.profile_name = DEFAULT_PROFILE
         self._hotkeys_ok = True
@@ -106,11 +109,35 @@ class MainWindow(QMainWindow):
         main.addLayout(self._build_footer())
         self.setCentralWidget(root)
         self._set_running(False)
+        self._apply_capabilities()
         self.statusBar().showMessage("Pronto.")
         self.resize(640, 0)
 
+    def _apply_capabilities(self) -> None:
+        """Disable what the current platform backend cannot do, saying why."""
+        caps = self.backend.capabilities
+        why = caps.reason or "Não disponível neste sistema."
+        if not (caps.cursor_pos and caps.pixel):
+            self.capture_box.setEnabled(False)
+            self.capture_box.setToolTip(why)
+        if not caps.scancode_mode:
+            self.mode_scan.setEnabled(False)
+            self.mode_vk.setEnabled(False)
+            tip = "Não se aplica neste sistema."
+            self.mode_scan.setToolTip(tip)
+            self.mode_vk.setToolTip(tip)
+        if not caps.always_on_top:
+            self.on_top_check.setEnabled(False)
+            self.on_top_check.setToolTip("Não disponível neste sistema.")
+        if not caps.send_key:
+            self.start_btn.setEnabled(False)
+            self.start_btn.setToolTip(why)
+        if why and not (caps.send_key and caps.hotkeys):
+            self.statusBar().showMessage(why)
+
     def _build_capture_box(self) -> QGroupBox:
         box = QGroupBox("Captura de pixel")
+        self.capture_box = box
         lay = QVBoxLayout(box)
 
         form = QFormLayout()
@@ -277,7 +304,9 @@ class MainWindow(QMainWindow):
         self.admin_btn.setToolTip(
             "Necessário apenas se a janela alvo (ex.: o jogo) roda como administrador."
         )
-        self.admin_btn.setVisible(win32.IS_WINDOWS and not win32.is_admin())
+        self.admin_btn.setVisible(
+            self.backend.capabilities.elevation and not self.backend.is_elevated()
+        )
         row.addWidget(self.admin_btn)
         row.addWidget(QLabel(f"v{__version__}"))
         return row
@@ -328,9 +357,14 @@ class MainWindow(QMainWindow):
             capture_hotkey=self.capture_field.combo(),
             toggle_hotkey=self.toggle_field.combo(),
             stop_hotkey=self.stop_field.combo(),
-            key_vk=self.key_vk,
+            key_id=self.key_id,
             key_name=self.key_name,
-            send_mode="scancode" if self.mode_scan.isChecked() else "vk",
+            # sem scan code neste sistema, o perfil guarda o modo que veio dele (não o sobrescreve)
+            send_mode=(
+                ("scancode" if self.mode_scan.isChecked() else "vk")
+                if self.backend.capabilities.scancode_mode
+                else self._loaded_send_mode
+            ),
             interval_ms=self.interval_spin.value(),
             hold_ms=self.hold_spin.value(),
             interval_jitter_ms=self.interval_jit_spin.value(),
@@ -344,7 +378,8 @@ class MainWindow(QMainWindow):
         self.capture_field.set_combo(p.capture_hotkey)
         self.toggle_field.set_combo(p.toggle_hotkey)
         self.stop_field.set_combo(p.stop_hotkey)
-        self._set_key(p.key_vk, p.key_name)
+        self._set_key(p.key_id, p.key_name or keys.display_name(p.key_id))
+        self._loaded_send_mode = p.send_mode
         (self.mode_scan if p.send_mode == "scancode" else self.mode_vk).setChecked(True)
         self.interval_spin.setValue(p.interval_ms)
         self.hold_spin.setValue(p.hold_ms)
@@ -537,10 +572,10 @@ class MainWindow(QMainWindow):
         self.dist_combo.setCurrentIndex(self.dist_combo.findData(d.distribution))
 
     # ------------------------------------------------------------ repeat
-    def _set_key(self, vk: int, name: str) -> None:
-        self.key_vk, self.key_name = vk, name
+    def _set_key(self, key_id: str, name: str) -> None:
+        self.key_id, self.key_name = key_id, name
         self.key_label.setText(name or "—")
-        self.key_label.setToolTip(f"Virtual key 0x{vk:02X}" if vk else "")
+        self.key_label.setToolTip(f"Tecla: {key_id}" if key_id else "")
 
     def _conflicts_with_hotkey(self) -> str | None:
         key = self.key_name.lower()
@@ -557,7 +592,7 @@ class MainWindow(QMainWindow):
             self._start()
 
     def _start(self) -> None:
-        if not self.key_vk:
+        if not self.key_id:
             QMessageBox.warning(self, "Tecla não definida", "Grave a tecla a ser repetida primeiro.")
             return
         conflict = self._conflicts_with_hotkey()
@@ -569,8 +604,8 @@ class MainWindow(QMainWindow):
             return
         p = self._profile_from_ui()
         settings = RepeatSettings(
-            vk=p.key_vk,
-            use_scancode=p.send_mode == "scancode",
+            key_id=p.key_id,
+            use_scancode=self.backend.capabilities.scancode_mode and p.send_mode == "scancode",
             interval_ms=p.interval_ms,
             hold_ms=p.hold_ms,
             interval_jitter_ms=p.interval_jitter_ms,
@@ -613,7 +648,7 @@ class MainWindow(QMainWindow):
 
     def _relaunch_admin(self) -> None:
         self._save()
-        if win32.relaunch_as_admin():
+        if self.backend.relaunch_elevated():
             self.close()
         else:
             self.statusBar().showMessage("Elevação cancelada.", 3000)

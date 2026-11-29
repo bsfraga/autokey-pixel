@@ -1,4 +1,4 @@
-"""User profiles persisted as JSON under %APPDATA%\\AutoKeyPixel\\profiles."""
+"""User profiles persisted as JSON: %APPDATA%\\AutoKeyPixel\\profiles no Windows, ~/.config/AutoKeyPixel/profiles no Linux."""
 
 from __future__ import annotations
 
@@ -7,15 +7,20 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from ..core import timing
+from ..platform import keys
 
 log = logging.getLogger(__name__)
 
 DEFAULT_PROFILE = "Padrão"
+
+# 1: tecla guardada como Virtual Key do Windows (``key_vk``); 2: ``key_id`` portátil.
+PROFILE_VERSION = 2
 
 # Arquivos JSON editados no Bloco de Notas ou gravados pelo PowerShell costumam
 # começar com BOM UTF-8; "utf-8-sig" aceita com e sem BOM.
@@ -33,10 +38,11 @@ LIMITS = {
 
 @dataclass
 class Profile:
+    version: int = PROFILE_VERSION
     capture_hotkey: str = "ctrl+shift+c"
     toggle_hotkey: str = "f6"
     stop_hotkey: str = "f12"
-    key_vk: int = 0x45  # 'E'
+    key_id: str = "e"  # nome portátil: "e", "f5", "space" (ver platform/keys.py)
     key_name: str = "E"
     send_mode: str = "scancode"  # or "vk"
     interval_ms: int = 100
@@ -60,7 +66,10 @@ class Profile:
             p.distribution = timing.UNIFORM
         if p.send_mode not in ("scancode", "vk"):
             p.send_mode = "scancode"
-        p.key_vk = int(p.key_vk) & 0xFF
+        p.version = PROFILE_VERSION
+        p.key_id = keys.normalize_key_id(p.key_id)
+        if not keys.is_valid_key_id(p.key_id):
+            p.key_id = ""
         return p
 
     def to_json(self) -> str:
@@ -80,6 +89,8 @@ class Profile:
         warnings: list[str] = []
         defaults = cls()
         values: dict = {}
+        data, migration = migrate(data)
+        warnings.extend(migration)
         for f in fields(cls):
             if f.name not in data:
                 continue
@@ -109,8 +120,45 @@ class Profile:
         return normalized, warnings
 
 
+def migrate(data: dict) -> tuple[dict, list[str]]:
+    """Bring a profile dict of any older version up to ``PROFILE_VERSION``.
+
+    v1 -> v2: ``key_vk`` (Virtual Key do Windows) vira ``key_id`` portátil. A tabela é
+    dado puro, então o perfil migra igual em qualquer sistema; teclas sem nome portátil
+    viram ``vk:0xNN`` e continuam funcionando no Windows.
+    """
+    data = dict(data)
+    warnings: list[str] = []
+    version = data.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        version = 1
+    if version < 2 and "key_id" not in data and "key_vk" in data:
+        raw = data["key_vk"]
+        if isinstance(raw, int) and not isinstance(raw, bool):
+            data["key_id"] = keys.key_id_from_vk(raw)
+        else:
+            warnings.append("Campo “key_vk” ignorado (esperado número inteiro); usado o padrão.")
+    data.pop("key_vk", None)
+    # perfil sem o nome da tecla (todo v1 anterior ao campo, ou editado à mão): derivar do
+    # key_id, senão a tela mostraria o padrão "E" enquanto o app enviaria outra tecla
+    if not data.get("key_name") and isinstance(data.get("key_id"), str) and data["key_id"]:
+        data["key_name"] = keys.display_name(data["key_id"])
+    data["version"] = PROFILE_VERSION
+    return data, warnings
+
+
 def config_dir() -> Path:
-    base = os.environ.get("APPDATA") or os.path.join(Path.home(), ".config")
+    """Pasta de configuração: ``%APPDATA%`` no Windows, ``$XDG_CONFIG_HOME`` (ou ``~/.config``) no Linux.
+
+    Equivale ao ``QStandardPaths.GenericConfigLocation``, sem carregar o Qt (o modo
+    ``--diagnostics`` roda sem interface).
+    """
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.join(Path.home(), "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(Path.home(), ".config")
+        if not os.path.isabs(base):  # a especificação XDG manda ignorar caminhos relativos
+            base = os.path.join(Path.home(), ".config")
     return Path(base) / "AutoKeyPixel"
 
 
