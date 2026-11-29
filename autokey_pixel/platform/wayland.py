@@ -121,11 +121,12 @@ def ensure_desktop_file(applications_dir: Path | None = None) -> Path:
 
 def register_app(client: PortalClient) -> None:
     """Sem isso o ``BindShortcuts`` volta código 2, sem diálogo nenhum (falha silenciosa)."""
-    if os.environ.get("FLATPAK_ID"):
-        return  # num Flatpak o portal já conhece o app
+    if os.environ.get("FLATPAK_ID") or getattr(client, "app_registered", False):
+        return  # num Flatpak o portal já conhece o app; e a conexão só se registra uma vez
     ensure_desktop_file()
     try:
         client.call(REGISTRY, "Register", "sa{sv}", [APP_ID, {}])
+        client.app_registered = True
         log.info("Portal: app %s registrado", APP_ID)
     except PortalError as exc:
         # já registrado, ou portal sem a interface (versões antigas): segue e deixa o bind falar
@@ -368,8 +369,7 @@ class WaylandBackend(Backend):
     def grab_screen(self) -> str:
         """Screenshot sem interação (a 1ª vez o sistema pede permissão). Devolve o caminho do PNG."""
         client = self.client()
-        if not os.environ.get("FLATPAK_ID"):
-            register_app(client)  # a permissão fica ligada ao app_id
+        register_app(client)  # a permissão fica ligada ao app_id
         response = client.request(
             "org.freedesktop.portal.Screenshot", "Screenshot", "sa{sv}",
             lambda opts: ["", {**opts, "interactive": _variant("b", False)}])

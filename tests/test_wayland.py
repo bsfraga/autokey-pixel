@@ -293,3 +293,15 @@ def test_grab_screen_denied(portal, tmp_path):
     with pytest.raises(PortalError, match="não permitiu capturar"):
         b.grab_screen()
     b.shutdown()
+
+
+def test_app_is_registered_only_once_per_connection(portal, tmp_path):
+    portal.screenshot_uri = "file:///tmp/x.png"
+    b = _backend(tmp_path)
+    b.grab_screen()
+    b.grab_screen()
+    eng = b.hotkey_engine()
+    eng.add("f6", lambda: None, "toggle")
+    assert wait_for(lambda: portal.bound == {"toggle": "F6"})
+    assert portal.registered == [wayland.APP_ID]  # o portal reclama de registro repetido
+    b.shutdown()

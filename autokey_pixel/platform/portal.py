@@ -78,6 +78,7 @@ class PortalClient:
         self._lock = threading.Lock()
         self._signal_handlers: list[tuple[str, str, Callable[[list], None]]] = []
         self._pending: dict[str, asyncio.Future] = {}
+        self.app_registered = False  # Registry.Register já feito nesta conexão
 
     # -- ciclo de vida ----------------------------------------------------------------
     def connect(self, timeout: float = 10.0) -> None:
