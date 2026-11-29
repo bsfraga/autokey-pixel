@@ -167,6 +167,16 @@ def send_key(vk: int, up: bool, use_scancode: bool = True) -> None:
         )
 
 
+def message_box(text: str, title: str = "AutoKey Pixel") -> None:
+    """Simple info box, used where there is no console (windowed exe run from the command line)."""
+    if not IS_WINDOWS:
+        return
+    try:
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+    except (AttributeError, OSError):
+        pass
+
+
 # --- elevation --------------------------------------------------------------
 def is_admin() -> bool:
     if not IS_WINDOWS:

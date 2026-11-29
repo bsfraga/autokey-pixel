@@ -2,25 +2,113 @@
 
 from __future__ import annotations
 
+import logging
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
-from .core import win32
+from . import __version__
+from .core import diagnostics, logging_setup, win32
+
+log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" com python -m
+
+USAGE = """AutoKey Pixel
+  --diagnostics [CAMINHO]  gera o pacote de diagnóstico (.zip) sem abrir a janela
+  --debug                  log detalhado (DEBUG) nesta execução
+  --version                mostra a versão
+"""
 
 
-def main() -> int:
-    # Must happen before Qt (or any DPI-aware library) is imported/initialised,
-    # otherwise cursor coordinates and pixel colors are wrong on scaled displays.
-    win32.set_dpi_awareness()
+@dataclass
+class Options:
+    debug: bool = False
+    version: bool = False
+    help: bool = False
+    diagnostics: Path | None | bool = False  # False = não pedido, None = destino padrão
+    rest: list[str] | None = None
 
-    from PySide6.QtWidgets import QApplication  # noqa: PLC0415
 
-    from .ui.main_window import MainWindow  # noqa: PLC0415
+def parse_args(args: list[str]) -> Options:
+    """Tiny parser: no argparse because the windowed exe has no stdout/stderr to print errors to."""
+    opts = Options(rest=[])
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--debug":
+            opts.debug = True
+        elif a == "--version":
+            opts.version = True
+        elif a in ("--help", "-h"):
+            opts.help = True
+        elif a == "--diagnostics":
+            nxt = args[i + 1] if i + 1 < len(args) else None
+            if nxt and not nxt.startswith("-"):
+                opts.diagnostics = Path(nxt)
+                i += 1
+            else:
+                opts.diagnostics = None
+        else:
+            opts.rest.append(a)
+        i += 1
+    return opts
 
-    app = QApplication(sys.argv)
-    app.setApplicationName("AutoKey Pixel")
-    window = MainWindow()
-    window.show()
-    return app.exec()
+
+def _say(text: str) -> None:
+    if sys.stdout is not None:
+        print(text)
+    elif win32.IS_WINDOWS:  # windowed exe: no console, so show a box instead
+        win32.message_box(text)
+
+
+def run_diagnostics(dest: Path | None) -> int:
+    try:
+        path = diagnostics.create_bundle(dest)
+    except OSError as exc:
+        log.exception("Falha ao gerar o diagnóstico")
+        _say(f"Falha ao gerar o diagnóstico: {exc}")
+        return 1
+    _say(f"Diagnóstico gerado: {path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv if argv is None else argv)
+    opts = parse_args(argv[1:])
+    if opts.version:
+        _say(__version__)
+        return 0
+    if opts.help:
+        _say(USAGE)
+        return 0
+
+    logging_setup.setup_logging(level="DEBUG" if opts.debug else None)
+    logging_setup.install_exception_hooks()
+    logging_setup.log_startup(log)
+    if opts.diagnostics is not False:
+        return run_diagnostics(opts.diagnostics)
+
+    try:
+        # Must happen before Qt (or any DPI-aware library) is imported/initialised,
+        # otherwise cursor coordinates and pixel colors are wrong on scaled displays.
+        win32.set_dpi_awareness()
+
+        from PySide6.QtWidgets import QApplication  # noqa: PLC0415
+
+        from .ui.main_window import MainWindow  # noqa: PLC0415
+
+        logging_setup.install_qt_message_handler()
+        app = QApplication([argv[0], *opts.rest])
+        app.setApplicationName("AutoKey Pixel")
+        info = logging_setup.system_info()
+        log.info("Qt iniciado: plataforma=%s, telas=%s", info.get("plataforma_qt"), info.get("telas"))
+        window = MainWindow()
+        window.show()
+        code = app.exec()
+    except Exception:
+        log.critical("Falha fatal ao iniciar ou executar a aplicação", exc_info=True)
+        raise
+    log.info("AutoKey Pixel encerrado (código %s)", code)
+    return code
 
 
 if __name__ == "__main__":
