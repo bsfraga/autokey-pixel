@@ -165,3 +165,160 @@ jobs:
             dist/AutoKeyPixel.exe
             dist/AutoKeyPixel-v*-windows.zip
           if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Testes de integração (#11): o app contra o sistema de verdade, não contra mocks.
+  # Cada job publica o relatório de precisão de tempo no resumo e as capturas da interface.
+  # ---------------------------------------------------------------------------
+  integration-x11:
+    name: Integração (Linux X11 sob Xvfb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Teclas, hotkeys, repetição, cursor e pixel (XTest + XRecord reais)
+        env:
+          AUTOKEY_INTEGRATION: "1"
+          AUTOKEY_REPORT_DIR: ${{ runner.temp }}/report
+        run: xvfb-run -a -s "-screen 0 1280x800x24" pytest tests/integration -q -p no:cacheprovider
+
+      - name: Interface offscreen (ida e volta do perfil + capturas)
+        env:
+          AUTOKEY_REPORT_DIR: ${{ runner.temp }}/report
+        run: pytest tests/test_ui_screenshots.py -q
+
+      - name: Relatório no resumo
+        if: always()
+        run: python tests/integration/summary.py "$RUNNER_TEMP/report" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: integracao-x11
+          path: ${{ runner.temp }}/report
+          if-no-files-found: ignore
+
+  integration-windows:
+    name: Integração (Windows hospedado)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Teclas, hotkeys, repetição, cursor e pixel (SendInput + hook global reais)
+        env:
+          AUTOKEY_INTEGRATION: "1"
+          AUTOKEY_REPORT_DIR: ${{ runner.temp }}\report
+        run: pytest tests/integration -q -p no:cacheprovider
+
+      - name: Interface offscreen (ida e volta do perfil + capturas)
+        env:
+          AUTOKEY_REPORT_DIR: ${{ runner.temp }}\report
+        run: pytest tests/test_ui_screenshots.py -q
+
+      - name: Relatório no resumo
+        if: always()
+        shell: bash
+        run: python tests/integration/summary.py "$RUNNER_TEMP/report" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: integracao-windows
+          path: ${{ runner.temp }}\report
+          if-no-files-found: ignore
+
+  # Wine não é Windows (não valida DPI real, UAC, SmartScreen nem antivírus), mas pega erro de
+  # empacotamento do .exe e roda a mesma mecânica de SendInput/hook. Informativo: uma falha do
+  # próprio Wine não deve barrar uma Release, então o job não reprova o workflow.
+  integration-wine:
+    name: Integração (.exe sob Wine + Xvfb)
+    needs: build-windows
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: AutoKeyPixel-windows
+          path: exe
+
+      - name: Instalar Wine e Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends wine wine64 xvfb unzip
+          wine --version
+
+      - name: Selftest do .exe real sob Wine (pega módulo faltando no pacote)
+        env:
+          WINEDEBUG: "-all"
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+          WINEPREFIX: ${{ runner.temp }}/wineprefix
+        run: |
+          cd exe
+          timeout 300 xvfb-run -a -s "-screen 0 1280x720x24" wine AutoKeyPixel.exe --selftest --selftest-out selftest.txt || code=$?
+          cat selftest.txt || echo "(o selftest não escreveu resultado)"
+          # O Wine não carrega as DLLs do Qt (falta de runtime do Windows): isso é limite do Wine, não do
+          # pacote (o selftest do .exe no Windows de verdade reprova se o Qt falhar). Aqui exigimos só
+          # que o pacote inicie e passe nas checagens que não dependem do Qt.
+          for check in "perfis" "repetição" "plataforma"; do
+            grep -q "ok     $check" selftest.txt || { echo "::error::checagem '$check' não passou sob Wine"; exit 1; }
+          done
+          if grep -q "FALHOU" selftest.txt; then
+            echo "::warning::Qt não carrega sob Wine (limite conhecido do Wine); validado no Windows hospedado."
+          fi
+
+      - name: Python embutido do Windows + pytest
+        run: |
+          curl -fsSL -o py.zip https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
+          mkdir pyemb
+          unzip -q py.zip -d pyemb
+          pip download --no-deps --only-binary=:all: -d wheels keyboard==0.13.5 pytest pluggy iniconfig packaging colorama pygments
+          for w in wheels/*.whl; do unzip -q -o "$w" -d pyemb; done
+          cp -r autokey_pixel tests pyproject.toml pyemb/
+
+      - name: Teclas, hotkeys e repetição (SendInput + hook global sob Wine)
+        env:
+          WINEDEBUG: "-all"
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+          WINEPREFIX: ${{ runner.temp }}/wineprefix
+          AUTOKEY_INTEGRATION: "1"
+          AUTOKEY_REPORT_DIR: report
+          AUTOKEY_REPORT_NAME: wine
+        run: |
+          cd pyemb
+          timeout 300 xvfb-run -a -s "-screen 0 1280x720x24" \
+            wine python.exe -m pytest tests/integration -q -p no:cacheprovider --import-mode=importlib || code=$?
+          exit ${code:-0}
+
+      - name: Relatório no resumo
+        if: always()
+        run: python3 tests/integration/summary.py pyemb/report >> "$GITHUB_STEP_SUMMARY"
