@@ -22,7 +22,8 @@ chmod +x AutoKeyPixel-linux-x86_64.AppImage
 ./AutoKeyPixel-linux-x86_64.AppImage
 ```
 
-- **Sessão X11 (Xorg):** funciona hoje. Em GNOME/KDE com Wayland só funciona para janelas que rodam sob Xwayland; o suporte nativo a Wayland está em desenvolvimento.
+- **Sessão X11 (Xorg):** tudo funciona (hotkeys, captura do pixel sob o cursor, envio de teclas).
+- **Sessão Wayland (Ubuntu 25.10, Fedora 43, KDE Plasma 6):** funciona pelos portais do sistema, sem root. Na primeira vez o sistema pergunta se o programa pode **controlar o teclado** e se pode criar **atalhos globais**; aceite (a permissão fica guardada). Diferenças: quem escolhe os atalhos é o sistema (o programa só sugere; troque nas configurações de atalhos do ambiente), e o Wayland não mostra a posição do cursor, então a captura de pixel tira uma foto da tela e você **clica no ponto** (X e Y são os da foto, em pixels). "Sempre no topo" não está disponível.
 - **Ubuntu / Debian / Mint:** se o AppImage reclamar de FUSE, instale `sudo apt install libfuse2` (Ubuntu 22.04+: `libfuse2t64` no 24.04) ou rode com `--appimage-extract-and-run`.
 - **Fedora:** `sudo dnf install fuse-libs` (ou use `--appimage-extract-and-run`).
 - A biblioteca `libxcb-cursor`, exigida pelo Qt, já vai dentro do AppImage.
