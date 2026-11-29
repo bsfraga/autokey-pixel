@@ -139,6 +139,10 @@ def migrate(data: dict) -> tuple[dict, list[str]]:
         else:
             warnings.append("Campo “key_vk” ignorado (esperado número inteiro); usado o padrão.")
     data.pop("key_vk", None)
+    # perfil sem o nome da tecla (todo v1 anterior ao campo, ou editado à mão): derivar do
+    # key_id, senão a tela mostraria o padrão "E" enquanto o app enviaria outra tecla
+    if not data.get("key_name") and isinstance(data.get("key_id"), str) and data["key_id"]:
+        data["key_name"] = keys.display_name(data["key_id"])
     data["version"] = PROFILE_VERSION
     return data, warnings
 
