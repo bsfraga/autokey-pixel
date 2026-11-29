@@ -80,8 +80,19 @@ def test_config_dir_follows_xdg(monkeypatch, tmp_path):
 
 
 def test_selftest_passes_offscreen(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")  # restaurado ao fim do teste
     from autokey_pixel.core import selftest
 
     out = []
     assert selftest.run(out.append) == 0, out
     assert out[-1] == "selftest ok"
+
+
+def test_missing_key_name_is_derived_from_the_key():
+    # v1 sem key_name: a tela não pode mostrar "E" (o padrão) enquanto o app envia F
+    p = Profile.from_dict({"key_vk": 0x46})
+    assert (p.key_id, p.key_name) == ("f", "F")
+    assert Profile.from_dict({"key_vk": 0x75}).key_name == "F6"
+    assert Profile.from_dict({"version": 2, "key_id": "space"}).key_name == "Space"
+    # com key_name no arquivo, o nome do arquivo vale
+    assert Profile.from_dict({"key_vk": 0x46, "key_name": "Efe"}).key_name == "Efe"
