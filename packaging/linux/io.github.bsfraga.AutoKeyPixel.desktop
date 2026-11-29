@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AutoKey Pixel
+Comment=Repetidor de tecla com jitter e captura de pixel do cursor
+Exec=AutoKeyPixel
+Icon=io.github.bsfraga.AutoKeyPixel
+Categories=Utility;
+Terminal=false
+StartupWMClass=AutoKeyPixel

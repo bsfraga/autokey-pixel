@@ -77,3 +77,11 @@ def test_config_dir_follows_xdg(monkeypatch, tmp_path):
     assert config_dir() == tmp_path / "AutoKeyPixel"
     monkeypatch.setenv("XDG_CONFIG_HOME", "relativo")
     assert config_dir().name == "AutoKeyPixel" and config_dir().is_absolute()
+
+
+def test_selftest_passes_offscreen(monkeypatch):
+    from autokey_pixel.core import selftest
+
+    out = []
+    assert selftest.run(out.append) == 0, out
+    assert out[-1] == "selftest ok"
