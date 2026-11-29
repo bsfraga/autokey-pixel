@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -131,11 +132,30 @@ class MainWindow(QMainWindow):
 
         main.addWidget(self._build_control_box())
         main.addLayout(self._build_footer())
-        self.setCentralWidget(root)
+        # Rolagem: em telas baixas (1366x768, 1280x720) o conteúdo todo não cabe, e sem isso o
+        # compositor espreme o layout e os rótulos de "Captura de pixel" saem cortados.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(root)
+        self.setCentralWidget(scroll)
+        self._root = root
         self._set_running(False)
         self._apply_capabilities()
         self.statusBar().showMessage("Pronto.")
-        self.resize(640, 0)
+        self._fit_to_screen()
+
+    def _fit_to_screen(self) -> None:
+        """Abre com o tamanho do conteúdo, mas nunca maior que a área útil da tela."""
+        hint = self._root.sizeHint()
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        avail = screen.availableGeometry() if screen else None
+        chrome = 90  # barra de título, menu e barra de status
+        height = hint.height() + chrome
+        if avail is not None:
+            height = min(height, max(avail.height() - 40, 300))
+        self.resize(max(640, hint.width() + 20), height)
 
     def _apply_capabilities(self) -> None:
         """Disable what the current platform backend cannot do, saying why."""

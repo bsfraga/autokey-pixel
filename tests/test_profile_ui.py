@@ -144,3 +144,15 @@ def test_wayland_style_pick_flow(app, tmp_path):
         w.close()
     finally:
         plat.set_backend(None)
+
+
+def test_window_fits_short_screens(app, tmp_path):
+    """Em tela de 768 px o conteúdo rola em vez de ser espremido (rótulos cortados no Fedora)."""
+    from PySide6.QtWidgets import QScrollArea
+
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    scroll = w.centralWidget()
+    assert isinstance(scroll, QScrollArea)
+    assert scroll.minimumSizeHint().height() < 400  # pode ser menor que o conteúdo (~790)
+    assert w._root.sizeHint().height() > 500  # o conteúdo continua inteiro, só rola
+    w.close()
