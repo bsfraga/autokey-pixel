@@ -53,8 +53,11 @@ def test_f6_starts_and_f12_stops_and_the_key_is_always_released(backend, recorde
         time.sleep(0.5)
         tap(backend, "f6")
         assert recorder.wait_for(lambda: rep.running and len(recorder.of("e")) >= 6), "F6 não iniciou a repetição"
+        # F12 com a tecla repetida PRESSIONADA no instante (regressão do teste manual: a lib
+        # `keyboard` ignorava o hotkey quando havia outra tecla pressionada)
+        assert recorder.wait_for(lambda: recorder.of("e") and recorder.of("e")[-1][1] == "down", 2.0)
         t0 = time.perf_counter()
-        tap(backend, "f12")
+        tap(backend, "f12", hold=0.005)
         assert recorder.wait_for(lambda: not rep.running, 2.0), "F12 não parou a repetição"
         stopped_in = time.perf_counter() - t0
         time.sleep(0.3)
