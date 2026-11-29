@@ -14,7 +14,13 @@ APPID="io.github.bsfraga.AutoKeyPixel"
 OUT="dist/AutoKeyPixel-linux-x86_64.AppImage"
 
 rm -rf build dist AutoKeyPixel.AppDir
-python -m PyInstaller --noconfirm --clean --windowed --name AutoKeyPixel run.py
+# pynput e python-xlib escolhem o backend por importação dinâmica (pynput.keyboard._xorg etc.),
+# que o PyInstaller não enxerga: sem estes flags as hotkeys falham em X11 com
+# "No module named 'pynput.keyboard._xorg'".
+python -m PyInstaller --noconfirm --clean --windowed --name AutoKeyPixel \
+  --collect-submodules pynput --collect-submodules Xlib \
+  --hidden-import pynput.keyboard._xorg --hidden-import pynput.mouse._xorg \
+  run.py
 
 # o plugin xcb do Qt precisa da libxcb-cursor: confere que entrou no pacote
 if ! find dist/AutoKeyPixel -name 'libxcb-cursor.so*' | grep -q .; then
