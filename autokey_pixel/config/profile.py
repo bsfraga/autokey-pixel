@@ -267,16 +267,11 @@ class ProfileStore:
             pass
 
     def last_used(self) -> str:
-        try:
-            data = json.loads(self.settings_file.read_text(encoding=READ_ENCODING))
-        except (OSError, ValueError) as exc:
-            if self.settings_file.exists():
-                log.error("settings.json ilegível (%s): %s", self.settings_file, exc)
-            return DEFAULT_PROFILE
-        if not isinstance(data, dict):
-            log.error("settings.json ilegível (%s): conteúdo não é um objeto JSON.", self.settings_file)
-            return DEFAULT_PROFILE
-        return str(data.get("last_profile") or DEFAULT_PROFILE)
+        from .settings import SettingsStore  # noqa: PLC0415 - settings importa deste módulo
+
+        return str(SettingsStore(self.root).get("last_profile") or DEFAULT_PROFILE)
 
     def set_last_used(self, name: str) -> None:
-        _atomic_write(self.settings_file, json.dumps({"last_profile": self._safe(name)}, ensure_ascii=False))
+        from .settings import SettingsStore  # noqa: PLC0415
+
+        SettingsStore(self.root).update(last_profile=self._safe(name))
