@@ -77,3 +77,13 @@ def test_config_dir_follows_xdg(monkeypatch, tmp_path):
     assert config_dir() == tmp_path / "AutoKeyPixel"
     monkeypatch.setenv("XDG_CONFIG_HOME", "relativo")
     assert config_dir().name == "AutoKeyPixel" and config_dir().is_absolute()
+
+
+def test_missing_key_name_is_derived_from_the_key():
+    # v1 sem key_name: a tela não pode mostrar "E" (o padrão) enquanto o app envia F
+    p = Profile.from_dict({"key_vk": 0x46})
+    assert (p.key_id, p.key_name) == ("f", "F")
+    assert Profile.from_dict({"key_vk": 0x75}).key_name == "F6"
+    assert Profile.from_dict({"version": 2, "key_id": "space"}).key_name == "Space"
+    # com key_name no arquivo, o nome do arquivo vale
+    assert Profile.from_dict({"key_vk": 0x46, "key_name": "Efe"}).key_name == "Efe"
