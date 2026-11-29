@@ -31,6 +31,17 @@ Não precisa instalar nada: é só executar o `.exe`.
 - **Antivírus:** executáveis PyInstaller que usam hook de teclado às vezes são marcados como suspeitos (falso positivo). O código-fonte e o build estão neste repositório.
 - **Jogos online:** muitos proíbem automação de entrada nos termos de uso, com ou sem jitter. Verifique antes de usar.
 
+## Atualização automática
+
+Por padrão o programa confere, no máximo **uma vez a cada 24 h** (e quando você usa **Ajuda → Verificar atualizações agora**), se há uma [Release](../../releases) mais nova no GitHub. Quando há, baixa o arquivo da sua plataforma em segundo plano, **confere o SHA256** (o `digest` que o próprio GitHub publica, ou o `SHA256SUMS` da Release) e pergunta **"Reiniciar agora?"**. Se você escolher "Mais tarde", ela é instalada na próxima vez que abrir. Nunca instala nem reinicia com a repetição em andamento.
+
+- **Desligar:** desmarque **Atualizar automaticamente** na janela, ou abra com `--no-update` (nenhuma consulta de rede é feita). Fica gravado em `settings.json` (`"auto_update": false`).
+- **Privacidade:** a consulta mostra o seu endereço IP ao GitHub, como qualquer download. Não envia nenhum dado do programa nem do seu uso, e não usa token.
+- **Só aceita HTTPS e hosts do GitHub**, inclusive nos redirecionamentos. O SHA256 garante que o arquivo não foi corrompido ou trocado no caminho; **não** é uma assinatura de quem publicou.
+- **Como instala:** no Windows, o `.exe` em uso é renomeado para `.old`, o novo toma o lugar e o `.old` é apagado na abertura seguinte (se a troca falhar, tudo volta como estava). No AppImage o arquivo é substituído. Em Flatpak, ou se a pasta não permite escrita, o programa só avisa e abre a página da Release.
+- Se o GitHub limitar as consultas (60 por hora por IP, compartilhadas atrás de NAT/VPN), o programa espera o horário informado por ele e não insiste.
+- Quem está na v0.1.0 precisa baixar a primeira versão com atualizador manualmente.
+
 ## Relatar um problema (diagnóstico)
 
 O app mantém um log em `%APPDATA%\AutoKeyPixel\logs\autokey-pixel.log` (Linux: `~/.config/AutoKeyPixel/logs`), com rotação (5 arquivos de 1 MB). Ele registra versão e sistema, perfis carregados e salvos, hotkeys, início e fim da repetição com a precisão real dos tempos, e **erros que de outra forma não apareceriam** (o `.exe` não tem console).
