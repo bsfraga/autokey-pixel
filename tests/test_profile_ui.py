@@ -88,3 +88,19 @@ def test_window_disables_what_the_backend_cannot_do(app, tmp_path):
     assert w.on_top_check.isEnabled() == caps.always_on_top
     assert w._profile_from_ui().send_mode == "scancode"  # não sobrescreve o modo do perfil
     w.close()
+
+
+def test_window_on_wayland_disables_recording_and_pixel(app, tmp_path):
+    from autokey_pixel import platform as plat
+    from autokey_pixel.platform.wayland import WaylandBackend
+
+    plat.set_backend(WaylandBackend())
+    try:
+        w = mw.MainWindow(ProfileStore(tmp_path))
+        assert not w.capture_box.isEnabled()  # sem posição/cor ainda
+        assert w.start_btn.isEnabled()  # RemoteDesktop envia teclas
+        assert not w.toggle_field.record_btn.isEnabled()
+        assert not w.on_top_check.isEnabled()
+        w.close()
+    finally:
+        plat.set_backend(None)

@@ -45,12 +45,12 @@ def _create(name: str) -> Backend:
         from .x11 import X11Backend  # noqa: PLC0415
 
         return X11Backend()
+    if name == "wayland":
+        from .wayland import WaylandBackend  # noqa: PLC0415
+
+        return WaylandBackend()
     from .unavailable import UnavailableBackend  # noqa: PLC0415
 
-    if name == "wayland":
-        return UnavailableBackend(
-            name, "O backend Wayland do Linux ainda não foi implementado nesta versão."
-        )
     return UnavailableBackend(name, f"Sistema não suportado: {sys.platform}.")
 
 

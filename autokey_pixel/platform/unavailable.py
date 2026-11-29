@@ -11,7 +11,7 @@ class _NoHotkeys(HotkeyEngine):
     def __init__(self, reason: str) -> None:
         self._reason = reason
 
-    def add(self, combo: str, callback: Callable[[], None]) -> object:
+    def add(self, combo: str, callback: Callable[[], None], name: str = "") -> object:
         raise OSError(self._reason)
 
     def remove(self, handle: object) -> None:
