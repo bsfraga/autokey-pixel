@@ -104,7 +104,7 @@ class _Engine:
         self.bad, self.combo, self.fail_read = set(bad), combo, fail_read
         self.added, self.removed = [], []
 
-    def add(self, combo, cb):
+    def add(self, combo, cb, name=""):
         if combo in self.bad:
             raise ValueError(f"combinação inválida: {combo}")
         self.added.append(combo)
