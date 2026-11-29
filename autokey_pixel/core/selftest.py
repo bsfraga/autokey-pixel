@@ -77,7 +77,7 @@ def _check_qt_plugins() -> str:
 class _NullEngine:
     """Hotkeys não fazem parte do selftest (não há sessão gráfica no CI)."""
 
-    def add(self, combo, callback):
+    def add(self, combo, callback, name=""):
         return object()
 
     def remove(self, handle):

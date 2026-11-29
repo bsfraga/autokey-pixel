@@ -96,3 +96,72 @@ def test_missing_key_name_is_derived_from_the_key():
     assert Profile.from_dict({"version": 2, "key_id": "space"}).key_name == "Space"
     # com key_name no arquivo, o nome do arquivo vale
     assert Profile.from_dict({"key_vk": 0x46, "key_name": "Efe"}).key_name == "Efe"
+
+
+# ------------------------------------------- hotkey não pode depender das outras teclas
+class _Ev:
+    def __init__(self, name, kind):
+        self.name, self.event_type = name, kind
+
+
+class _FakeKb:
+    """Imita o mínimo da lib ``keyboard``: hooks por tecla e is_pressed."""
+
+    def __init__(self):
+        self.hooks, self.pressed = {}, set()
+
+    def hook_key(self, key, cb, suppress=False):
+        self.hooks.setdefault(key, []).append(cb)
+        return lambda: self.hooks[key].remove(cb)
+
+    def is_pressed(self, key):
+        return key in self.pressed
+
+    def send(self, name, kind):
+        (self.pressed.add if kind == "down" else self.pressed.discard)(name)
+        for cb in list(self.hooks.get(name, [])):
+            cb(_Ev(name, kind))
+
+
+@pytest.fixture
+def fakekb(monkeypatch):
+    from autokey_pixel.platform import windows as w
+
+    kb = _FakeKb()
+    monkeypatch.setattr(w, "_kb", lambda: kb)
+    return kb, w.KeyboardLibEngine()
+
+
+def test_f12_fires_even_while_another_key_is_held(fakekb):
+    kb, eng = fakekb
+    hits = []
+    eng.add("f12", lambda: hits.append(1))
+    kb.send("e", "down")  # a tecla repetida está pressionada (injetada)
+    kb.send("f12", "down")
+    kb.send("f12", "up")
+    kb.send("e", "up")
+    assert hits == [1]
+
+
+def test_hotkey_needs_its_modifiers_but_ignores_unrelated_keys(fakekb):
+    kb, eng = fakekb
+    hits = []
+    eng.add("ctrl+shift+c", lambda: hits.append(1))
+    kb.send("c", "down"); kb.send("c", "up")
+    assert hits == []  # sem modificadores
+    kb.send("ctrl", "down"); kb.send("shift", "down"); kb.send("e", "down")
+    kb.send("c", "down")
+    assert hits == [1]
+
+
+def test_held_trigger_does_not_autorepeat_and_removal_works(fakekb):
+    kb, eng = fakekb
+    hits = []
+    handle = eng.add("f6", lambda: hits.append(1))
+    for _ in range(5):
+        kb.send("f6", "down")  # auto-repetição do teclado
+    kb.send("f6", "up")
+    assert hits == [1]
+    eng.remove(handle)
+    kb.send("f6", "down")
+    assert hits == [1]
