@@ -1,6 +1,6 @@
 # AutoKey Pixel
 
-Repetidor de tecla para Windows com **jitter configurável** e **captura de pixel do cursor** (cor, X e Y) por hotkey global.
+Repetidor de tecla para Windows e Linux com **jitter configurável** e **captura de pixel do cursor** (cor, X e Y) por hotkey global.
 
 ![Interface](docs/screenshot.png)
 
@@ -12,6 +12,22 @@ O executável é gerado automaticamente pelo GitHub Actions:
 - **Último build de `main`:** aba [Actions](../../actions/workflows/build.yml) → execução mais recente → artefato `AutoKeyPixel-windows`
 
 Não precisa instalar nada: é só executar o `.exe`.
+
+### Linux (AppImage)
+
+O build de Linux sai como `AutoKeyPixel-linux-x86_64.AppImage` (com `SHA256SUMS`), gerado no Ubuntu 22.04 para rodar em distros iguais ou mais novas. Por enquanto ele aparece como artefato `AutoKeyPixel-linux` no GitHub Actions.
+
+```bash
+chmod +x AutoKeyPixel-linux-x86_64.AppImage
+./AutoKeyPixel-linux-x86_64.AppImage
+```
+
+- **Sessão X11 (Xorg):** funciona hoje. Em GNOME/KDE com Wayland só funciona para janelas que rodam sob Xwayland; o suporte nativo a Wayland está em desenvolvimento.
+- **Ubuntu / Debian / Mint:** se o AppImage reclamar de FUSE, instale `sudo apt install libfuse2` (Ubuntu 22.04+: `libfuse2t64` no 24.04) ou rode com `--appimage-extract-and-run`.
+- **Fedora:** `sudo dnf install fuse-libs` (ou use `--appimage-extract-and-run`).
+- A biblioteca `libxcb-cursor`, exigida pelo Qt, já vai dentro do AppImage.
+- `./AutoKeyPixel-linux-x86_64.AppImage --selftest` confere o pacote sem abrir tela.
+- Os perfis ficam em `~/.config/AutoKeyPixel/profiles/` (ou `$XDG_CONFIG_HOME`).
 
 ## Funcionalidades
 

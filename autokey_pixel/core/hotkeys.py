@@ -76,7 +76,7 @@ class HotkeyManager:
         combo, cb = self._bindings[name]
         log.debug("Vinculando hotkey %s = %s", name, combo)
         try:
-            self._handles[name] = self.engine.add(combo, cb)
+            self._handles[name] = self.engine.add(combo, cb, name)
         except Exception as exc:
             log.error("Sistema recusou a hotkey %s = %s: %s", name, combo, exc)
             self.errors[name] = str(exc) or type(exc).__name__
