@@ -274,7 +274,7 @@ jobs:
       - name: Instalar Wine e Xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine64 xvfb unzip
+          sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends wine wine64 xvfb unzip
           wine --version
 
       - name: Selftest do .exe real sob Wine (pega módulo faltando no pacote)
