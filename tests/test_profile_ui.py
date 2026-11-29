@@ -51,7 +51,7 @@ def test_window_applies_profile_saved_with_bom(app, tmp_path):
     w = mw.MainWindow(ProfileStore(tmp_path))
     assert w.profile_name == "Jogo"
     assert (w.interval_spin.value(), w.hold_spin.value(), w.limit_spin.value()) == (321, 77, 12)
-    assert w.key_name == "F"
+    assert w.key_name == "F" and w.key_id == "f"  # key_vk (v1) migrado
     assert w.last_load is not None and not w.last_load.problem
     w.close()
 
@@ -76,3 +76,15 @@ def test_explicit_save_after_failure_replaces_the_file(app, tmp_path):
     w.close()
     assert ProfileStore(tmp_path).load("Padrão").interval_ms == 400
     assert Profile().interval_ms != 400
+
+
+def test_window_disables_what_the_backend_cannot_do(app, tmp_path):
+    # no Linux de teste o backend é o "indisponível": nada de captura, envio ou modo scan code
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    caps = w.backend.capabilities
+    assert w.capture_box.isEnabled() == (caps.cursor_pos and caps.pixel)
+    assert w.start_btn.isEnabled() == caps.send_key
+    assert w.mode_scan.isEnabled() == caps.scancode_mode
+    assert w.on_top_check.isEnabled() == caps.always_on_top
+    assert w._profile_from_ui().send_mode == "scancode"  # não sobrescreve o modo do perfil
+    w.close()

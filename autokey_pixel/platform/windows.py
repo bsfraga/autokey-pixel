@@ -1,8 +1,7 @@
-"""Thin ctypes wrappers around the Win32 APIs used by the app.
+"""Backend do Windows: wrappers ctypes das APIs Win32 e a lib ``keyboard`` para hotkeys.
 
-Everything Windows-specific lives here so the rest of the code can be
-imported (and unit-tested) on any OS. On non-Windows platforms the
-functions raise ``OSError``.
+Tudo que é específico do Windows fica aqui para o resto do código poder ser
+importado (e testado) em qualquer OS. Fora do Windows as funções levantam ``OSError``.
 """
 
 from __future__ import annotations
@@ -10,6 +9,10 @@ from __future__ import annotations
 import ctypes
 import sys
 from ctypes import wintypes
+from typing import Callable
+
+from . import keys
+from .base import Backend, Capabilities, HotkeyEngine
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -197,3 +200,61 @@ def relaunch_as_admin() -> bool:
         params = " ".join(f'"{a}"' for a in sys.argv)
     rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
     return rc > 32
+
+
+# --- backend ------------------------------------------------------------------
+def _kb():
+    import keyboard  # noqa: PLC0415 - carregado só quando usado
+
+    return keyboard
+
+
+class KeyboardLibEngine(HotkeyEngine):
+    """Hotkeys globais pela lib ``keyboard`` (hook de baixo nível do Windows)."""
+
+    def add(self, combo: str, callback: Callable[[], None]) -> object:
+        return _kb().add_hotkey(combo, callback, suppress=False)
+
+    def remove(self, handle: object) -> None:
+        try:
+            _kb().remove_hotkey(handle)
+        except (KeyError, ValueError):
+            pass
+
+    def read_combo(self) -> str:
+        return _kb().read_hotkey(suppress=False)
+
+
+class WindowsBackend(Backend):
+    name = "windows"
+    capabilities = Capabilities(
+        send_key=True, hotkeys=True, cursor_pos=True, pixel=True,
+        scancode_mode=True, always_on_top=True, elevation=True,
+    )
+
+    def send_key(self, key_id: str, up: bool, use_scancode: bool = True) -> None:
+        vk = keys.vk_from_key_id(key_id)
+        if not vk:
+            raise OSError(f"Tecla desconhecida: {key_id!r}.")
+        send_key(vk, up, use_scancode)
+
+    def hotkey_engine(self) -> HotkeyEngine:
+        return KeyboardLibEngine()
+
+    def cursor_pos(self) -> tuple[int, int]:
+        return get_cursor_pos()
+
+    def pixel_at(self, x: int, y: int) -> tuple[int, int, int]:
+        return get_pixel(x, y)
+
+    def set_dpi_awareness(self) -> None:
+        set_dpi_awareness()
+
+    def is_elevated(self) -> bool:
+        return is_admin()
+
+    def relaunch_elevated(self) -> bool:
+        return relaunch_as_admin()
+
+    def message_box(self, text: str, title: str = "AutoKey Pixel") -> None:
+        message_box(text, title)

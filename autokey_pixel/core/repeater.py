@@ -33,7 +33,7 @@ class TimingStats:
 
 @dataclass(frozen=True)
 class RepeatSettings:
-    vk: int
+    key_id: str
     use_scancode: bool
     interval_ms: float
     hold_ms: float
@@ -43,7 +43,7 @@ class RepeatSettings:
     limit: int = 0  # 0 = infinite
 
 
-KeyFn = Callable[[int, bool, bool], None]  # (vk, up, use_scancode)
+KeyFn = Callable[[str, bool, bool], None]  # (key_id, up, use_scancode)
 
 
 class Repeater:
@@ -103,13 +103,13 @@ class Repeater:
             while not should_stop():
                 hold = timing.jitter(s.hold_ms, s.hold_jitter_ms, s.distribution, self._rng)
                 t_down = clock()
-                self._send_key(s.vk, False, s.use_scancode)
+                self._send_key(s.key_id, False, s.use_scancode)
                 completed = False
                 try:
                     completed = bool(self._sleep(hold, should_stop))
                 finally:
                     # always release, even when interrupted mid-hold
-                    self._send_key(s.vk, True, s.use_scancode)
+                    self._send_key(s.key_id, True, s.use_scancode)
                 hold_real = (clock() - t_down) * 1000
                 if completed:
                     stats.hold_err.append(hold_real - hold)

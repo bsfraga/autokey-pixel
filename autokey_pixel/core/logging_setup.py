@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..config.profile import config_dir
-from . import win32
+from ..platform import get_backend
 
 LOGGER_NAME = "autokey_pixel"
 LOG_FILE = "autokey-pixel.log"
@@ -210,7 +210,8 @@ def system_info(root: Path | None = None) -> dict:
         "pasta_de_configuracao": str(base),
         "pasta_de_logs": str(log_dir(root)),
         "nivel_de_log": logging.getLevelName(logging.getLogger(LOGGER_NAME).getEffectiveLevel()),
-        "admin": _safe(win32.is_admin, False) if win32.IS_WINDOWS else None,
+        "backend": _safe(lambda: get_backend().name, "?"),
+        "admin": _safe(get_backend().is_elevated, False) if sys.platform == "win32" else None,
     }
     if sys.platform.startswith("linux"):
         osr = _safe(platform.freedesktop_os_release, {}) or {}
@@ -224,7 +225,7 @@ def system_info(root: Path | None = None) -> dict:
             appimage=bool(os.environ.get("APPIMAGE")),
             flatpak=bool(os.environ.get("FLATPAK_ID")),
         )
-    elif win32.IS_WINDOWS:
+    elif sys.platform == "win32":
         info["windows"] = _safe(lambda: " ".join(platform.win32_ver()[:2]), "?")
 
     def qt_versions():

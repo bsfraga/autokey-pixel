@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import __version__
-from .core import diagnostics, logging_setup, win32
+from .core import diagnostics, logging_setup
+from .platform import get_backend
 
 log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" com python -m
 
@@ -56,8 +57,8 @@ def parse_args(args: list[str]) -> Options:
 def _say(text: str) -> None:
     if sys.stdout is not None:
         print(text)
-    elif win32.IS_WINDOWS:  # windowed exe: no console, so show a box instead
-        win32.message_box(text)
+    else:  # windowed exe: no console, so show a box instead (no-op fora do Windows)
+        get_backend().message_box(text)
 
 
 def run_diagnostics(dest: Path | None) -> int:
@@ -90,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Must happen before Qt (or any DPI-aware library) is imported/initialised,
         # otherwise cursor coordinates and pixel colors are wrong on scaled displays.
-        win32.set_dpi_awareness()
+        get_backend().set_dpi_awareness()
 
         from PySide6.QtWidgets import QApplication  # noqa: PLC0415
 
