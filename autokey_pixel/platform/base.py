@@ -16,6 +16,7 @@ class Capabilities:
     hotkey_recording: bool = True  # gravar a combinação no app (no Wayland o sistema escolhe)
     cursor_pos: bool = False  # posição X/Y do cursor (indisponível no Wayland)
     pixel: bool = False  # cor do pixel
+    screen_picker: bool = False  # sem cursor/cor diretos: o usuário escolhe o ponto numa captura de tela
     scancode_mode: bool = False  # envio por scan code além de virtual key
     always_on_top: bool = False
     elevation: bool = False  # "reiniciar como administrador" faz sentido
@@ -72,6 +73,10 @@ class Backend(ABC):
 
     def message_box(self, text: str, title: str = "AutoKey Pixel") -> None:
         """Aviso quando não há console (exe sem janela de terminal)."""
+
+    def grab_screen(self) -> str:
+        """Captura a tela inteira e devolve o caminho de uma imagem PNG (``screen_picker``)."""
+        raise OSError("Captura de tela não disponível neste sistema.")
 
     def prepare_input(self) -> None:
         """Antes de enviar teclas (Wayland pede permissão ao usuário na primeira vez)."""

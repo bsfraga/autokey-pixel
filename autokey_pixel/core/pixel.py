@@ -29,6 +29,14 @@ class PixelSample:
         return f"{self.hex}  ({self.x}, {self.y})  {self.at:%H:%M:%S}"
 
 
+def sample_from_image(image, x: int, y: int) -> PixelSample:
+    """Amostra de um ponto de uma imagem (QImage) com as coordenadas da própria imagem."""
+    if not (0 <= x < image.width() and 0 <= y < image.height()):
+        raise OSError(f"O ponto ({x}, {y}) está fora da captura.")
+    color = image.pixelColor(x, y)
+    return PixelSample(x, y, color.red(), color.green(), color.blue(), datetime.now())
+
+
 def capture() -> PixelSample:
     """Read the cursor position and the screen color at that point."""
     backend = get_backend()
