@@ -87,6 +87,8 @@ class MainWindow(QMainWindow):
         # automatic save on close must not overwrite that file with defaults.
         self._load_failed = False
         self.last_load = None
+        # perfil como estava ao carregar/salvar: serve para saber se há edições pendentes
+        self._baseline: Profile | None = None
 
         self._build_ui()
         install_help_menu(self)
@@ -339,9 +341,7 @@ class MainWindow(QMainWindow):
         self.limit_inf.toggled.connect(lambda on: self.limit_spin.setEnabled(not on))
         self.start_btn.clicked.connect(self._toggle)
 
-        self.profile_combo.activated.connect(
-            lambda i: self._load_profile(self.profile_combo.itemText(i))
-        )
+        self.profile_combo.activated.connect(self._on_profile_chosen)
         self.save_btn.clicked.connect(self._save)
         self.save_as_btn.clicked.connect(self._save_as)
         self.delete_btn.clicked.connect(self._delete)
@@ -398,6 +398,53 @@ class MainWindow(QMainWindow):
         self._update_cycle()
         self._apply_hotkeys()
 
+    # ------------------------------------------------- alterações não salvas
+    def _is_dirty(self) -> bool:
+        return self._baseline is not None and self._profile_from_ui() != self._baseline
+
+    def _mark_clean(self) -> None:
+        self._baseline = self._profile_from_ui()
+
+    def _ask_unsaved(self, action: str) -> str:
+        """Dialog: "save", "discard" or "cancel" (também ao fechar o diálogo)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Alterações não salvas")
+        box.setText(f"O perfil “{self.profile_name}” tem alterações não salvas.")
+        box.setInformativeText(f"O que fazer antes de {action}?")
+        save = box.addButton("Salvar", QMessageBox.AcceptRole)
+        discard = box.addButton("Descartar", QMessageBox.DestructiveRole)
+        cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        return "save" if clicked is save else "discard" if clicked is discard else "cancel"
+
+    def _confirm_discard(self, action: str) -> bool:
+        """Decide what happens to pending edits; ``True`` means go ahead with ``action``.
+
+        Salvar grava e segue; Descartar segue sem gravar; Cancelar mantém tudo como está.
+        Sem edições pendentes não pergunta nada.
+        """
+        if not self._is_dirty():
+            return True
+        choice = self._ask_unsaved(action)
+        log.info("Alterações não salvas do perfil %s antes de %s: %s", self.profile_name, action, choice)
+        if choice == "save":
+            self._save()
+            return not self._is_dirty()  # o salvamento pode falhar: então não segue
+        return choice == "discard"
+
+    def _on_profile_chosen(self, index: int) -> None:
+        name = self.profile_combo.itemText(index)
+        if name == self.profile_name:
+            return
+        if not self._confirm_discard("trocar de perfil"):
+            self.profile_combo.setCurrentText(self.profile_name)
+            return
+        self._load_profile(name)
+
     def _refresh_profile_combo(self) -> None:
         self.profile_combo.clear()
         self.profile_combo.addItems(self.store.names())
@@ -417,8 +464,10 @@ class MainWindow(QMainWindow):
             self._load_failed = True
             self.statusBar().showMessage(f"Falha ao carregar o perfil “{name}”: {exc}")
             self._refresh_profile_combo()
+            self._mark_clean()
             return
         self._refresh_profile_combo()
+        self._mark_clean()
         self._remember_profile()
         if result.problem:
             self._notify_profile_problem(result.message(), result.unreadable)
@@ -438,6 +487,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Erro ao salvar", str(exc))
             return
         self._load_failed = False
+        self._mark_clean()
         self._remember_profile()
         self.statusBar().showMessage(f"Perfil “{self.profile_name}” salvo.", 3000)
 
@@ -476,15 +526,21 @@ class MainWindow(QMainWindow):
             "toggle": self.bridge.toggle_requested.emit,
             "stop": self.bridge.stop_requested.emit,
         }
-        try:
-            for name, combo in combos.items():
+        # cada hotkey é vinculada à parte: uma recusada não impede as seguintes
+        failed: dict[str, str] = {}
+        for name, combo in combos.items():
+            try:
                 self.hotkeys.set(name, combo, callbacks[name])
-            self._hotkeys_ok = True
+            except Exception as exc:  # noqa: BLE001 - e.g. unsupported platform
+                log.exception("Falha ao vincular a hotkey %s = %s", name, combo)
+                failed[name] = str(exc) or type(exc).__name__
+        self._hotkeys_ok = not failed
+        if failed:
+            labels = {"capture": "captura", "toggle": "iniciar/parar", "stop": "parada"}
+            detail = "; ".join(f"{labels[n]} ({combos[n]}): {m}" for n, m in failed.items())
+            self.statusBar().showMessage(f"Hotkeys indisponíveis: {detail}")
+        else:
             log.info("Hotkeys vinculadas: %s", combos)
-        except Exception as exc:  # noqa: BLE001 - e.g. unsupported platform
-            log.exception("Falha ao vincular hotkeys %s", combos)
-            self._hotkeys_ok = False
-            self.statusBar().showMessage(f"Hotkeys globais indisponíveis: {exc or type(exc).__name__}")
 
     def _record_hotkey(self, name: str) -> None:
         if not self._hotkeys_ok:
@@ -578,9 +634,11 @@ class MainWindow(QMainWindow):
         self.key_label.setToolTip(f"Tecla: {key_id}" if key_id else "")
 
     def _conflicts_with_hotkey(self) -> str | None:
-        key = self.key_name.lower()
+        # compara pelo key_id portátil, não pelo nome mostrado (que muda com o idioma
+        # do teclado/sistema); os nomes de hotkey usam espaço onde o key_id usa "_"
+        key = keys.normalize_key_id(self.key_id)
         for label, field in (("iniciar/parar", self.toggle_field), ("emergência", self.stop_field)):
-            if key and key == field.combo():
+            if key and key == keys.normalize_key_id(field.combo()):
                 return label
         return None
 
@@ -655,16 +713,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e) -> None:  # noqa: N802
         self.repeater.stop(wait=True)
+        # nada é gravado sem o usuário saber: com edições pendentes, pergunta
+        if not self._confirm_discard("fechar"):
+            e.ignore()
+            return
         try:
             self.hotkeys.clear()
         except Exception:  # noqa: BLE001
-            pass
-        if self._load_failed:
-            log.warning("Perfil %s não foi gravado ao fechar: o arquivo original era ilegível.",
-                        self.profile_name)
-        else:
-            try:
-                self.store.save(self.profile_name, self._profile_from_ui())
-            except OSError:
-                log.exception("Falha ao salvar o perfil %s ao fechar", self.profile_name)
+            log.exception("Falha ao desvincular hotkeys ao fechar")
         super().closeEvent(e)

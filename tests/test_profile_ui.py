@@ -88,3 +88,108 @@ def test_window_disables_what_the_backend_cannot_do(app, tmp_path):
     assert w.on_top_check.isEnabled() == caps.always_on_top
     assert w._profile_from_ui().send_mode == "scancode"  # não sobrescreve o modo do perfil
     w.close()
+
+
+# --------------------------------------------------- #3: alterações não salvas e hotkeys
+def _window(tmp_path, answer=None, calls=None):
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    if answer is not None:
+        def ask(action):
+            if calls is not None:
+                calls.append(action)
+            return answer
+        w._ask_unsaved = ask
+    return w
+
+
+def test_clean_window_closes_and_switches_without_asking(app, tmp_path):
+    calls = []
+    w = _window(tmp_path, "cancel", calls)
+    assert not w._is_dirty()
+    assert w._confirm_discard("fechar") and calls == []
+    w.close()
+    assert calls == []
+
+
+def test_edit_marks_dirty_and_save_clears_it(app, tmp_path):
+    w = _window(tmp_path)
+    w.interval_spin.setValue(w.interval_spin.value() + 7)
+    assert w._is_dirty()
+    w._save()
+    assert not w._is_dirty()
+    w.close()
+
+
+def test_close_with_pending_edits_cancel_keeps_window_and_file(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save("Padrão", Profile(interval_ms=200))
+    calls = []
+    w = _window(tmp_path, "cancel", calls)
+    w.interval_spin.setValue(333)
+    assert w.close() is False
+    assert calls == ["fechar"]
+    assert ProfileStore(tmp_path).load("Padrão").interval_ms == 200
+    w._ask_unsaved = lambda a: "discard"
+    assert w.close() is True
+
+
+def test_close_discard_does_not_write(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save("Padrão", Profile(interval_ms=200))
+    w = _window(tmp_path, "discard")
+    w.interval_spin.setValue(333)
+    w.close()
+    assert ProfileStore(tmp_path).load("Padrão").interval_ms == 200
+
+
+def test_close_save_writes(app, tmp_path):
+    w = _window(tmp_path, "save")
+    w.interval_spin.setValue(333)
+    w.close()
+    assert ProfileStore(tmp_path).load("Padrão").interval_ms == 333
+
+
+def test_switching_profile_asks_and_cancel_restores_combo(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save("Padrão", Profile(interval_ms=200))
+    store.save("Outro", Profile(interval_ms=900))
+    calls = []
+    w = _window(tmp_path, "cancel", calls)
+    w.interval_spin.setValue(333)
+    w.profile_combo.setCurrentText("Outro")
+    w._on_profile_chosen(w.profile_combo.currentIndex())
+    assert calls == ["trocar de perfil"]
+    assert w.profile_name == "Padrão" and w.profile_combo.currentText() == "Padrão"
+    assert w.interval_spin.value() == 333  # edição preservada
+    w._ask_unsaved = lambda a: "discard"
+    w.profile_combo.setCurrentText("Outro")
+    w._on_profile_chosen(w.profile_combo.currentIndex())
+    assert w.profile_name == "Outro" and w.interval_spin.value() == 900
+    assert not w._is_dirty()
+    w.close()
+
+
+def test_switching_profile_save_writes_the_old_one_first(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save("Padrão", Profile(interval_ms=200))
+    store.save("Outro", Profile(interval_ms=900))
+    w = _window(tmp_path, "save")
+    w.interval_spin.setValue(333)
+    w.profile_combo.setCurrentText("Outro")
+    w._on_profile_chosen(w.profile_combo.currentIndex())
+    assert ProfileStore(tmp_path).load("Padrão").interval_ms == 333
+    assert w.profile_name == "Outro"
+    w.close()
+
+
+def test_conflict_uses_key_id_not_the_localized_name(app, tmp_path):
+    w = _window(tmp_path, "discard")
+    w._set_key("f6", "Ｆ６ (nome localizado)")
+    w.toggle_field.set_combo("f6")
+    assert w._conflicts_with_hotkey() == "iniciar/parar"
+    w._set_key("page_up", "Bild auf")
+    w.stop_field.set_combo("page up")
+    assert w._conflicts_with_hotkey() == "emergência"
+    w._set_key("e", "E")
+    assert w._conflicts_with_hotkey() is None
+    w.close()
