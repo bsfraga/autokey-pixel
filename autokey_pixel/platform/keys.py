@@ -85,3 +85,30 @@ def display_name(key_id: str) -> str:
     if key_id.startswith("num") and key_id[3:].isdigit():
         return f"Num {key_id[3:]}"
     return key_id.upper() if len(key_id) <= 3 else key_id.replace("_", " ").title()
+
+
+# --- códigos evdev (Linux input-event-codes.h) ---------------------------------------
+# Usados pelo Wayland (RemoteDesktop.NotifyKeyboardKeycode). São códigos *físicos*,
+# como o scan code do Windows: a tecla "E" é a que fica na posição do E num teclado QWERTY.
+_EVDEV: dict[str, int] = {
+    "a": 30, "b": 48, "c": 46, "d": 32, "e": 18, "f": 33, "g": 34, "h": 35, "i": 23,
+    "j": 36, "k": 37, "l": 38, "m": 50, "n": 49, "o": 24, "p": 25, "q": 16, "r": 19,
+    "s": 31, "t": 20, "u": 22, "v": 47, "w": 17, "x": 45, "y": 21, "z": 44,
+    "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
+    "backspace": 14, "tab": 15, "enter": 28, "shift": 42, "ctrl": 29, "alt": 56,
+    "pause": 119, "caps_lock": 58, "esc": 1, "space": 57, "page_up": 104, "page_down": 109,
+    "end": 107, "home": 102, "left": 105, "up": 103, "right": 106, "down": 108,
+    "print_screen": 99, "insert": 110, "delete": 111, "win": 125, "menu": 127,
+    "num_lock": 69, "scroll_lock": 70,
+    "num0": 82, "num1": 79, "num2": 80, "num3": 81, "num4": 75, "num5": 76, "num6": 77,
+    "num7": 71, "num8": 72, "num9": 73, "num_multiply": 55, "num_add": 78,
+    "num_subtract": 74, "num_decimal": 83, "num_divide": 98,
+}
+_EVDEV.update({f"f{n}": 59 + n - 1 for n in range(1, 11)})  # F1..F10 = 59..68
+_EVDEV.update({"f11": 87, "f12": 88})
+_EVDEV.update({f"f{n}": 183 + n - 13 for n in range(13, 25)})  # F13..F24 = 183..194
+
+
+def evdev_from_key_id(key_id: str) -> int:
+    """Código evdev para um ``key_id`` portátil; ``0`` se não houver."""
+    return _EVDEV.get(normalize_key_id(key_id), 0)

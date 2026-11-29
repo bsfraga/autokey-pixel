@@ -109,7 +109,7 @@ def check_environment(env: dict | None = None) -> list[str]:
 
 # --- hotkeys -------------------------------------------------------------------------
 class PynputEngine(HotkeyEngine):
-    def add(self, combo: str, callback: Callable[[], None]) -> object:
+    def add(self, combo: str, callback: Callable[[], None], name: str = "") -> object:
         from pynput import keyboard  # noqa: PLC0415 - importar sem $DISPLAY levanta ImportError
 
         listener = keyboard.GlobalHotKeys({to_pynput(combo): callback})
