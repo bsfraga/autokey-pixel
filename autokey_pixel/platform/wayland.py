@@ -262,9 +262,9 @@ class WaylandBackend(Backend):
     name = "wayland"
     capabilities = Capabilities(
         send_key=True, hotkeys=True, hotkey_recording=False,
-        cursor_pos=False, pixel=False, scancode_mode=False, always_on_top=False,
-        elevation=False,
-        reason="No Wayland a posição do cursor e a cor do pixel não estão disponíveis ainda.",
+        cursor_pos=False, pixel=False, screen_picker=True, scancode_mode=False,
+        always_on_top=False, elevation=False,
+        reason="No Wayland o programa não vê o cursor: o ponto é escolhido numa captura da tela.",
     )
 
     def __init__(self, state: PortalState | None = None) -> None:
@@ -356,14 +356,36 @@ class WaylandBackend(Backend):
             self._engine = PortalHotkeyEngine(self.client)
         return self._engine
 
-    # --- tela (etapa seguinte) -----------------------------------------------------------
+    # --- tela ------------------------------------------------------------------------------
     def cursor_pos(self) -> tuple[int, int]:
         raise PortalError(
             "No Wayland o programa não vê a posição do cursor; escolha o ponto no seletor de tela."
         )
 
     def pixel_at(self, x: int, y: int) -> tuple[int, int, int]:
-        raise PortalError("A leitura de cor ainda não está disponível no Wayland.")
+        raise PortalError("No Wayland a cor é lida da captura de tela, não direto do pixel.")
+
+    def grab_screen(self) -> str:
+        """Screenshot sem interação (a 1ª vez o sistema pede permissão). Devolve o caminho do PNG."""
+        client = self.client()
+        if not os.environ.get("FLATPAK_ID"):
+            register_app(client)  # a permissão fica ligada ao app_id
+        response = client.request(
+            "org.freedesktop.portal.Screenshot", "Screenshot", "sa{sv}",
+            lambda opts: ["", {**opts, "interactive": _variant("b", False)}])
+        _describe(response, "Screenshot.Screenshot")
+        uri = response.results.get("uri") if response.ok else None
+        if not uri:
+            raise PortalError(
+                "O sistema não permitiu capturar a tela. Aceite o pedido de permissão "
+                "quando ele aparecer e tente de novo."
+            )
+        from urllib.parse import unquote, urlparse  # noqa: PLC0415
+
+        parsed = urlparse(str(uri))
+        if parsed.scheme != "file":
+            raise PortalError(f"Resposta inesperada do portal de captura: {uri}")
+        return unquote(parsed.path)
 
     def shutdown(self) -> None:
         if self._client is not None:

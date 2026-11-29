@@ -37,6 +37,7 @@ class MockPortal:
         self.rd_start_code = 0
         self.bad_token = None  # token que o portal "não reconhece"
         self.bind_code = 0
+        self.screenshot_code, self.screenshot_uri, self.screenshot_options = 0, "", {}
         self._sender = None
         self.bus = None
         self.loop = asyncio.new_event_loop()
@@ -57,7 +58,7 @@ class MockPortal:
         self.bus = await MessageBus().connect()
         self.bus.add_message_handler(self._remember_sender)
         mock = self
-        for iface in (_RemoteDesktop(mock), _GlobalShortcuts(mock), _Registry(mock)):
+        for iface in (_RemoteDesktop(mock), _GlobalShortcuts(mock), _Screenshot(mock), _Registry(mock)):
             self.bus.export(PATH, iface)
         await self.bus.request_name("org.freedesktop.portal.Desktop")
 
@@ -129,6 +130,19 @@ class _GlobalShortcuts(ServiceInterface):
         self.m.bound = {sid: info["preferred_trigger"].value for sid, info in shortcuts}
         granted = [[sid, {"trigger_description": Variant("s", t)}] for sid, t in self.m.bound.items()]
         return self.m.respond(options, 0, {"shortcuts": Variant("a(sa{sv})", granted)})
+
+
+class _Screenshot(ServiceInterface):
+    def __init__(self, mock):
+        super().__init__("org.freedesktop.portal.Screenshot")
+        self.m = mock
+
+    @method()
+    def Screenshot(self, parent: "s", options: "a{sv}") -> "o":
+        self.m.screenshot_options = {k: v.value for k, v in options.items() if k != "handle_token"}
+        if self.m.screenshot_code:
+            return self.m.respond(options, self.m.screenshot_code, {})
+        return self.m.respond(options, 0, {"uri": Variant("s", self.m.screenshot_uri)})
 
 
 class _Registry(ServiceInterface):
@@ -262,3 +276,20 @@ def test_bind_refused_is_reported(portal, tmp_path):
 def test_recording_is_explained(portal, tmp_path):
     with pytest.raises(PortalError, match="configurações"):
         _backend(tmp_path).hotkey_engine().read_combo()
+
+
+def test_grab_screen_returns_the_png_path(portal, tmp_path):
+    portal.screenshot_uri = "file:///tmp/Captura%20de%20tela.png"
+    b = _backend(tmp_path)
+    assert b.grab_screen() == "/tmp/Captura de tela.png"
+    assert portal.screenshot_options == {"interactive": False}  # sem a interface do sistema
+    assert portal.registered == [wayland.APP_ID]
+    b.shutdown()
+
+
+def test_grab_screen_denied(portal, tmp_path):
+    portal.screenshot_code = 1
+    b = _backend(tmp_path)
+    with pytest.raises(PortalError, match="não permitiu capturar"):
+        b.grab_screen()
+    b.shutdown()

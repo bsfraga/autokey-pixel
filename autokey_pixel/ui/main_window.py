@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
+import threading
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -32,10 +35,11 @@ from .. import __version__
 from ..config.profile import DEFAULT_PROFILE, LIMITS, Profile, ProfileStore
 from ..core import pixel, timing
 from ..core.hotkeys import HotkeyManager
-from ..core.pixel import PixelSample
+from ..core.pixel import PixelSample, sample_from_image
 from ..core.repeater import Repeater, RepeatSettings
 from ..platform import get_backend, keys
 from .diagnostics_menu import install_help_menu
+from .picker import PixelPicker
 from .widgets import HotkeyField, KeyCaptureButton
 
 log = logging.getLogger(__name__)
@@ -44,10 +48,23 @@ HISTORY_SIZE = 10
 HOTKEY_FIELDS = ("capture", "toggle", "stop")
 
 
+def _remove_if_temporary(path: str) -> None:
+    """Apaga a captura que o portal criou só para nós (não mexe em arquivos do usuário)."""
+    temp_roots = [tempfile.gettempdir(), os.environ.get("XDG_RUNTIME_DIR") or "/run/user"]
+    real = os.path.realpath(path)
+    if any(real.startswith(os.path.realpath(root) + os.sep) for root in temp_roots if root):
+        try:
+            os.unlink(real)
+        except OSError:
+            pass
+
+
 class Bridge(QObject):
     """Carries events from worker / hook threads to the GUI thread."""
 
     captured = Signal(object)
+    pick_requested = Signal()
+    screen_grabbed = Signal(str)
     capture_failed = Signal(str)
     toggle_requested = Signal()
     stop_requested = Signal()
@@ -124,7 +141,9 @@ class MainWindow(QMainWindow):
         """Disable what the current platform backend cannot do, saying why."""
         caps = self.backend.capabilities
         why = caps.reason or "Não disponível neste sistema."
-        if not (caps.cursor_pos and caps.pixel):
+        if caps.screen_picker:
+            self.pick_btn.setVisible(True)
+        elif not (caps.cursor_pos and caps.pixel):
             self.capture_box.setEnabled(False)
             self.capture_box.setToolTip(why)
         if not caps.scancode_mode:
@@ -155,6 +174,12 @@ class MainWindow(QMainWindow):
         self.capture_field = HotkeyField()
         form.addRow("Hotkey de captura:", self.capture_field)
         lay.addLayout(form)
+
+        # onde o programa não vê o cursor (Wayland): o ponto é escolhido numa captura da tela
+        self.pick_btn = QPushButton("Escolher pixel na tela…")
+        self.pick_btn.setToolTip("Tira uma foto da tela; você clica no pixel desejado.")
+        self.pick_btn.setVisible(False)
+        lay.addWidget(self.pick_btn)
 
         info = QHBoxLayout()
         self.swatch = QFrame()
@@ -326,6 +351,9 @@ class MainWindow(QMainWindow):
     def _connect(self) -> None:
         b = self.bridge
         b.captured.connect(self._show_sample)
+        b.pick_requested.connect(self._begin_pick)
+        b.screen_grabbed.connect(self._show_picker)
+        self.pick_btn.clicked.connect(self._begin_pick)
         b.capture_failed.connect(lambda msg: self.statusBar().showMessage(f"Falha na captura: {msg}", 5000))
         b.toggle_requested.connect(self._toggle)
         b.stop_requested.connect(self._stop)
@@ -523,10 +551,52 @@ class MainWindow(QMainWindow):
 
     def _capture_from_hook(self) -> None:
         # runs on the keyboard hook thread; capture is fast, UI update is marshalled
+        if self.backend.capabilities.screen_picker:
+            self.bridge.pick_requested.emit()  # a captura de tela é feita fora desta thread
+            return
         try:
             self.bridge.captured.emit(pixel.capture())
         except Exception as exc:  # noqa: BLE001
             log.exception("Falha na captura de pixel")
+            self.bridge.capture_failed.emit(str(exc))
+
+    # ------------------------------------------------------------ pick on a frozen screen
+    def _begin_pick(self) -> None:
+        if getattr(self, "_picking", False):
+            return
+        self._picking = True
+        self.statusBar().showMessage("Capturando a tela…")
+
+        def work() -> None:
+            try:
+                self.bridge.screen_grabbed.emit(self.backend.grab_screen())
+            except Exception as exc:  # noqa: BLE001 - mostrado ao usuário
+                log.exception("Falha ao capturar a tela")
+                self._picking = False
+                self.bridge.capture_failed.emit(str(exc))
+
+        threading.Thread(target=work, name="screen-grab", daemon=True).start()
+
+    def _show_picker(self, path: str) -> None:
+        image = QImage(path)
+        _remove_if_temporary(path)
+        if image.isNull():
+            self._picking = False
+            self.bridge.capture_failed.emit("a captura de tela veio vazia")
+            return
+        picker = PixelPicker(image)
+        self._picker = picker  # mantém viva enquanto aberta
+        picker.picked.connect(lambda x, y: self._on_picked(image, x, y))
+        picker.destroyed.connect(lambda *_: setattr(self, "_picking", False))
+        picker.setAttribute(Qt.WA_DeleteOnClose)
+        self.statusBar().showMessage("Escolha o pixel na tela.")
+        picker.showFullScreen()
+        picker.setFocus()
+
+    def _on_picked(self, image: QImage, x: int, y: int) -> None:
+        try:
+            self._show_sample(sample_from_image(image, x, y))
+        except OSError as exc:
             self.bridge.capture_failed.emit(str(exc))
 
     # ------------------------------------------------------------ capture
