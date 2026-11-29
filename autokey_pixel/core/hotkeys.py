@@ -62,7 +62,7 @@ class HotkeyManager:
     def _add(self, name: str) -> None:
         combo, cb = self._bindings[name]
         log.debug("Vinculando hotkey %s = %s", name, combo)
-        self._handles[name] = self.engine.add(combo, cb)
+        self._handles[name] = self.engine.add(combo, cb, name)
 
     def _remove(self, name: str) -> None:
         handle = self._handles.pop(name, None)
