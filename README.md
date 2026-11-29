@@ -31,6 +31,14 @@ Não precisa instalar nada: é só executar o `.exe`.
 - **Antivírus:** executáveis PyInstaller que usam hook de teclado às vezes são marcados como suspeitos (falso positivo). O código-fonte e o build estão neste repositório.
 - **Jogos online:** muitos proíbem automação de entrada nos termos de uso, com ou sem jitter. Verifique antes de usar.
 
+## Relatar um problema (diagnóstico)
+
+O app mantém um log em `%APPDATA%\AutoKeyPixel\logs\autokey-pixel.log` (Linux: `~/.config/AutoKeyPixel/logs`), com rotação (5 arquivos de 1 MB). Ele registra versão e sistema, perfis carregados e salvos, hotkeys, início e fim da repetição com a precisão real dos tempos, e **erros que de outra forma não apareceriam** (o `.exe` não tem console).
+
+Para pedir ajuda, use o menu **Ajuda → Exportar diagnóstico…** e anexe o `.zip` em uma [issue](../../issues/new/choose) ou envie ao desenvolvedor. Se o app nem abre, rode `AutoKeyPixel.exe --diagnostics` (gera o `.zip` na Área de Trabalho e mostra o caminho). Também há **Copiar resumo do sistema**, **Abrir pasta de logs** e **Log detalhado (DEBUG)**; `--debug` liga o log detalhado só naquela execução.
+
+O pacote contém: log, `system.json` (versão, sistema, sessão X11/Wayland, Qt, telas), seus perfis exatamente como estão no disco e `settings.json` sem valores sensíveis. O nome de usuário nos caminhos é substituído por `<usuario>`. Nenhuma tecla digitada é registrada, só a tecla que você configurou para repetir.
+
 ## Rodar a partir do código
 
 Requer Python 3.11+ (recomendado 3.12) no Windows.
@@ -80,6 +88,8 @@ autokey_pixel/
 │   ├── repeater.py          # thread: pressiona → segura → solta → espera
 │   └── hotkeys.py           # hotkeys globais (biblioteca keyboard)
 ├── config/profile.py        # perfil (dataclass) + persistência JSON
+├── core/logging_setup.py    # log rotativo, captura de exceções, dados do sistema
+├── core/diagnostics.py      # pacote .zip de diagnóstico
 └── ui/
     ├── main_window.py       # janela PySide6
     └── widgets.py           # campo de hotkey e botão de captura de tecla

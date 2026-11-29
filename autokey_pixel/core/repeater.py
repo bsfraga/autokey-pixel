@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable
 
 from . import timing
+
+log = logging.getLogger(__name__)
+
+
+class TimingStats:
+    """Requested vs measured durations (ms): lets a log show real accuracy per machine."""
+
+    def __init__(self) -> None:
+        self.hold_err: list[float] = []
+        self.gap_err: list[float] = []
+
+    @staticmethod
+    def _fmt(errs: list[float]) -> str:
+        if not errs:
+            return "sem dados"
+        return f"média {sum(errs) / len(errs):+.2f} / mín {min(errs):+.2f} / máx {max(errs):+.2f} ms"
+
+    def summary(self) -> str:
+        return f"erro da pressionada {self._fmt(self.hold_err)}; erro do intervalo {self._fmt(self.gap_err)}"
 
 
 @dataclass(frozen=True)
@@ -48,6 +69,7 @@ class Repeater:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self.last_stats = TimingStats()
 
     @property
     def running(self) -> bool:
@@ -75,15 +97,22 @@ class Repeater:
         count = 0
         error: str | None = None
         should_stop = self._stop.is_set
+        stats = self.last_stats = TimingStats()
+        clock = time.perf_counter
         try:
             while not should_stop():
                 hold = timing.jitter(s.hold_ms, s.hold_jitter_ms, s.distribution, self._rng)
+                t_down = clock()
                 self._send_key(s.vk, False, s.use_scancode)
+                completed = False
                 try:
-                    self._sleep(hold, should_stop)
+                    completed = bool(self._sleep(hold, should_stop))
                 finally:
                     # always release, even when interrupted mid-hold
                     self._send_key(s.vk, True, s.use_scancode)
+                hold_real = (clock() - t_down) * 1000
+                if completed:
+                    stats.hold_err.append(hold_real - hold)
                 count += 1
                 self._on_count(count)
                 if s.limit and count >= s.limit:
@@ -91,9 +120,21 @@ class Repeater:
                 gap = timing.jitter(
                     s.interval_ms, s.interval_jitter_ms, s.distribution, self._rng
                 )
-                if not self._sleep(gap, should_stop):
+                t_gap = clock()
+                finished = self._sleep(gap, should_stop)
+                gap_real = (clock() - t_gap) * 1000
+                if finished:
+                    stats.gap_err.append(gap_real - gap)
+                if log.isEnabledFor(logging.DEBUG):
+                    log.debug(
+                        "ciclo %d: pressionada pedido=%.1f real=%.1f ms; intervalo pedido=%.1f real=%.1f ms",
+                        count, hold, hold_real, gap, gap_real,
+                    )
+                if not finished:
                     break
         except Exception as exc:  # noqa: BLE001 - reported to the UI
             error = str(exc)
+            log.exception("Erro durante a repetição")
         finally:
+            log.info("Repetição terminou: %d ciclo(s); %s", count, stats.summary())
             self._on_stopped(count, error)

@@ -6,8 +6,11 @@ systems where it is unavailable (e.g. CI test runners).
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Callable
+
+log = logging.getLogger(__name__)
 
 
 def _kb():
@@ -55,6 +58,7 @@ class HotkeyManager:
 
     def _add(self, name: str) -> None:
         combo, cb = self._bindings[name]
+        log.debug("Vinculando hotkey %s = %s", name, combo)
         self._handles[name] = _kb().add_hotkey(combo, cb, suppress=False)
 
     def _remove(self, name: str) -> None:
@@ -77,8 +81,12 @@ class HotkeyManager:
             combo: str | None = None
             try:
                 combo = normalize(_kb().read_hotkey(suppress=False))
+                log.info("Combinação gravada: %s", combo)
                 if combo in ("esc", "escape"):
                     combo = None
+            except Exception:
+                log.exception("Falha ao gravar combinação de hotkey")
+                raise
             finally:
                 self.resume()
                 on_done(combo)

@@ -1,0 +1,54 @@
+name: Relatar um problema
+description: Algo não funciona como esperado no AutoKey Pixel
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar. **Anexe o pacote de diagnóstico**: no app, menu **Ajuda → Exportar diagnóstico…**
+        (ou rode `AutoKeyPixel --diagnostics`). Arraste o `.zip` para o campo abaixo. Ele inclui o log, a versão,
+        o sistema e seus perfis, com o nome de usuário ocultado nos caminhos.
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do AutoKey Pixel
+      description: Aparece no canto inferior direito da janela.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (sessão X11)
+        - Linux (sessão Wayland)
+        - Outro
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribuição e desktop (Linux)
+      placeholder: Ubuntu 25.10, GNOME
+  - type: textarea
+    id: o-que-aconteceu
+    attributes:
+      label: O que aconteceu
+      description: Descreva o problema e o que você esperava.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abrir o app
+        2. ...
+  - type: textarea
+    id: diagnostico
+    attributes:
+      label: Pacote de diagnóstico
+      description: Arraste o .zip aqui. Se não conseguir abrir o app, use `AutoKeyPixel --diagnostics`.

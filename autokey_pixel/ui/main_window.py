@@ -34,6 +34,7 @@ from ..core import pixel, timing, win32
 from ..core.hotkeys import HotkeyManager
 from ..core.pixel import PixelSample
 from ..core.repeater import Repeater, RepeatSettings
+from .diagnostics_menu import install_help_menu
 from .widgets import HotkeyField, KeyCaptureButton
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class MainWindow(QMainWindow):
         self.last_load = None
 
         self._build_ui()
+        install_help_menu(self)
         self._connect()
         self._load_profile(self.store.last_used())
 
@@ -443,7 +445,9 @@ class MainWindow(QMainWindow):
             for name, combo in combos.items():
                 self.hotkeys.set(name, combo, callbacks[name])
             self._hotkeys_ok = True
+            log.info("Hotkeys vinculadas: %s", combos)
         except Exception as exc:  # noqa: BLE001 - e.g. unsupported platform
+            log.exception("Falha ao vincular hotkeys %s", combos)
             self._hotkeys_ok = False
             self.statusBar().showMessage(f"Hotkeys globais indisponíveis: {exc or type(exc).__name__}")
 
@@ -476,6 +480,7 @@ class MainWindow(QMainWindow):
         try:
             self.bridge.captured.emit(pixel.capture())
         except Exception as exc:  # noqa: BLE001
+            log.exception("Falha na captura de pixel")
             self.bridge.capture_failed.emit(str(exc))
 
     # ------------------------------------------------------------ capture
@@ -484,6 +489,7 @@ class MainWindow(QMainWindow):
         self.swatch.setStyleSheet(f"background-color: {css};")
 
     def _show_sample(self, s: PixelSample) -> None:
+        log.debug("Captura: x=%s y=%s cor=%s", s.x, s.y, s.hex)
         self._set_swatch(QColor(s.r, s.g, s.b))
         self.lbl_x.setText(str(s.x))
         self.lbl_y.setText(str(s.y))
@@ -544,6 +550,7 @@ class MainWindow(QMainWindow):
         return None
 
     def _toggle(self) -> None:
+        log.info("Iniciar/parar acionado (hotkey ou botão); repetindo=%s", self.repeater.running)
         if self.repeater.running:
             self._stop()
         else:
@@ -571,14 +578,17 @@ class MainWindow(QMainWindow):
             distribution=p.distribution,
             limit=p.repeat_limit,
         )
+        log.info("Iniciando repetição: perfil=%s %s", self.profile_name, settings)
         if self.repeater.start(settings):
             self.count_label.setText("Enviadas: 0")
             self._set_running(True)
 
     def _stop(self) -> None:
+        log.info("Parada solicitada (repetindo=%s)", self.repeater.running)
         self.repeater.stop()
 
     def _on_repeater_stopped(self, count: int, error: object) -> None:
+        log.info("Repetição parada: %s envio(s), erro=%s", count, error)
         self._set_running(False)
         if error:
             self.statusBar().showMessage(f"Repetição interrompida: {error}")
