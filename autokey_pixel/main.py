@@ -16,8 +16,9 @@ log = logging.getLogger("autokey_pixel.main")  # fixo: __name__ vira "__main__" 
 USAGE = """AutoKey Pixel
   --diagnostics [CAMINHO]  gera o pacote de diagnóstico (.zip) sem abrir a janela
   --debug                  log detalhado (DEBUG) nesta execução
+  --selftest               confere o pacote (Qt, perfis, repetição, plataforma) sem abrir tela
+  --selftest-out ARQUIVO   grava o resultado do --selftest também neste arquivo
   --no-update              não consulta nem instala atualizações nesta execução
-  --selftest               confere o pacote (Qt, perfis, plataforma) sem abrir tela
   --version                mostra a versão
 """
 
@@ -28,6 +29,7 @@ class Options:
     version: bool = False
     no_update: bool = False
     selftest: bool = False
+    selftest_out: Path | None = None
     help: bool = False
     diagnostics: Path | None | bool = False  # False = não pedido, None = destino padrão
     rest: list[str] | None = None
@@ -47,6 +49,9 @@ def parse_args(args: list[str]) -> Options:
             opts.version = True
         elif a == "--selftest":
             opts.selftest = True
+        elif a == "--selftest-out" and i + 1 < len(args):
+            opts.selftest_out = Path(args[i + 1])
+            i += 1
         elif a in ("--help", "-h"):
             opts.help = True
         elif a == "--diagnostics":
@@ -67,6 +72,26 @@ def _say(text: str) -> None:
         print(text)
     else:  # windowed exe: no console, so show a box instead (no-op fora do Windows)
         get_backend().message_box(text)
+
+
+def _selftest_writer(out: Path | None):
+    """Saída do selftest: console quando há, arquivo quando pedido. Nunca uma caixa de diálogo
+    (o .exe do CI não tem ninguém para clicar nela)."""
+    if out is not None:
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("", encoding="utf-8")
+        except OSError:
+            out = None
+
+    def write(line: str) -> None:
+        if sys.stdout is not None:
+            print(line)
+        if out is not None:
+            with out.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+    return write
 
 
 def _apply_pending_update() -> bool:
@@ -109,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     if opts.selftest:
         from .core import selftest  # noqa: PLC0415
 
-        return selftest.run(_say)
+        return selftest.run(_selftest_writer(opts.selftest_out))
 
     logging_setup.setup_logging(level="DEBUG" if opts.debug else None)
     logging_setup.install_exception_hooks()
