@@ -27,6 +27,32 @@ def _check_profiles() -> str:
     return "perfil gravado e lido"
 
 
+def _check_repeat() -> str:
+    """Uma repetição de verdade (3 ciclos) contra um backend de mentira: pares pressiona/solta."""
+    import threading  # noqa: PLC0415
+
+    from .repeater import Repeater, RepeatSettings  # noqa: PLC0415
+
+    events: list[tuple[str, bool]] = []
+    done = threading.Event()
+    result: list[object] = []
+
+    def on_stopped(count, error):
+        result.extend([count, error])
+        done.set()
+
+    rep = Repeater(lambda key, up, scan: events.append((key, up)), on_stopped=on_stopped)
+    rep.start(RepeatSettings("f5", False, 15, 10, 0, 0, "uniform", limit=3))
+    if not done.wait(5):
+        rep.stop()
+        raise RuntimeError("a repetição de teste não terminou em 5 s")
+    if result[1]:
+        raise RuntimeError(f"erro na repetição de teste: {result[1]}")
+    if events != [("f5", False), ("f5", True)] * 3:
+        raise RuntimeError(f"sequência de teclas inesperada: {events}")
+    return "3 ciclos, cada tecla pressionada e solta"
+
+
 def _check_backend() -> str:
     from ..platform import get_backend  # noqa: PLC0415
 
@@ -85,6 +111,7 @@ def _check_window() -> str:
 
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("perfis", _check_profiles),
+    ("repetição", _check_repeat),
     ("plataforma", _check_backend),
     ("plugins do Qt", _check_qt_plugins),
     ("janela", _check_window),
