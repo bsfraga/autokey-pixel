@@ -59,12 +59,17 @@ def _check_backend() -> str:
     b = get_backend()
     if sys.platform.startswith("linux"):
         # pynput/Xlib carregam o backend por importação dinâmica: se o PyInstaller não os
-        # empacotou, as hotkeys falham só em X11. find_spec não precisa de $DISPLAY.
-        import importlib.util  # noqa: PLC0415
+        # empacotou, as hotkeys falham só em X11. Sem $DISPLAY o import falha por outro
+        # motivo (ImportError sem "No module named"), e isso é aceitável aqui.
+        import importlib  # noqa: PLC0415
 
         for mod in ("pynput.keyboard._xorg", "pynput.mouse._xorg", "Xlib.display"):
-            if importlib.util.find_spec(mod) is None:
-                raise RuntimeError(f"módulo {mod} ausente do pacote (hotkeys X11 não funcionariam)")
+            try:
+                importlib.import_module(mod)
+            except ModuleNotFoundError as exc:
+                raise RuntimeError(f"módulo {mod} ausente do pacote (hotkeys X11 não funcionariam)") from exc
+            except Exception:  # noqa: BLE001 - sem X server; o módulo existe
+                pass
     return f"backend {b.name}"
 
 
