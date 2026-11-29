@@ -1,3 +1,4 @@
+import pytest
 import json
 
 from autokey_pixel.config.profile import DEFAULT_PROFILE, Profile, ProfileStore
@@ -39,3 +40,90 @@ def test_load_ignores_unknown_and_bad_files(tmp_path):
     (store.profiles_dir / "b.json").write_text("{not json")
     assert store.load("a").hold_ms == 70
     assert store.load("b") == Profile()
+
+
+BOM = b"\xef\xbb\xbf"
+
+
+def _write(store, name, raw: bytes):
+    store.profiles_dir.mkdir(parents=True, exist_ok=True)
+    path = store._path(name)
+    path.write_bytes(raw)
+    return path
+
+
+def test_profile_with_utf8_bom_loads(tmp_path):
+    """Regressão #3: arquivo salvo pelo PowerShell/Bloco de Notas começa com BOM."""
+    store = ProfileStore(tmp_path)
+    payload = json.dumps({"interval_ms": 250, "hold_ms": 80, "key_name": "F"}).encode("utf-8")
+    _write(store, "Jogo", BOM + payload)
+    res = store.load_result("Jogo")
+    assert not res.unreadable and not res.warnings
+    assert (res.profile.interval_ms, res.profile.hold_ms, res.profile.key_name) == (250, 80, "F")
+
+
+def test_settings_with_bom_is_read(tmp_path):
+    store = ProfileStore(tmp_path)
+    store.root.mkdir(parents=True, exist_ok=True)
+    store.settings_file.write_bytes(BOM + b'{"last_profile": "Jogo"}')
+    assert store.last_used() == "Jogo"
+
+
+def test_one_bad_field_keeps_the_others_and_warns(tmp_path):
+    store = ProfileStore(tmp_path)
+    _write(store, "p", json.dumps({"interval_ms": "abc", "hold_ms": 80, "always_on_top": True}).encode())
+    res = store.load_result("p")
+    assert not res.unreadable
+    assert res.profile.hold_ms == 80 and res.profile.always_on_top is True
+    assert res.profile.interval_ms == Profile().interval_ms
+    assert any("interval_ms" in w for w in res.warnings)
+
+
+def test_clamped_value_is_reported(tmp_path):
+    store = ProfileStore(tmp_path)
+    _write(store, "p", json.dumps({"interval_ms": 1}).encode())
+    res = store.load_result("p")
+    assert res.profile.interval_ms == 10
+    assert any("ajustado" in w for w in res.warnings)
+
+
+def test_missing_file_is_not_a_problem(tmp_path):
+    res = ProfileStore(tmp_path).load_result("nada")
+    assert not res.exists and not res.problem and res.profile == Profile()
+
+
+@pytest.mark.parametrize("raw", [b"{not json", b'["lista"]', b"\xff\xfe\x00bad", b"42"])
+def test_unreadable_file_is_backed_up_and_untouched(tmp_path, raw):
+    store = ProfileStore(tmp_path)
+    path = _write(store, "ruim", raw)
+    res = store.load_result("ruim")
+    assert res.unreadable and res.problem and res.profile == Profile()
+    assert path.read_bytes() == raw  # original intocado
+    assert res.backup is not None and res.backup.read_bytes() == raw
+    # uma segunda leitura não sobrescreve o backup anterior
+    res2 = store.load_result("ruim")
+    assert res2.backup != res.backup and res2.backup.read_bytes() == raw
+
+
+def test_save_is_utf8_without_bom_and_leaves_no_temp_files(tmp_path):
+    store = ProfileStore(tmp_path)
+    store.save("Padrão", Profile(key_name="É"))
+    raw = store._path("Padrão").read_bytes()
+    assert not raw.startswith(BOM)
+    assert json.loads(raw.decode("utf-8"))["key_name"] == "É"
+    store.set_last_used("Padrão")
+    assert not store.settings_file.read_bytes().startswith(BOM)
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_non_object_settings_does_not_crash(tmp_path):
+    store = ProfileStore(tmp_path)
+    store.root.mkdir(parents=True, exist_ok=True)
+    store.settings_file.write_text("[1]")
+    assert store.last_used() == DEFAULT_PROFILE
+
+
+def test_windows_reserved_names_are_renamed(tmp_path):
+    store = ProfileStore(tmp_path)
+    assert store._safe("CON") != "CON"
+    assert store._safe("nul.txt").upper() != "NUL.TXT"

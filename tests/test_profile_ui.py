@@ -1,0 +1,78 @@
+"""Interface: perfil com BOM aplica os valores e arquivo ilegível nunca é sobrescrito (#3)."""
+
+import json
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6.QtWidgets")
+
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+from autokey_pixel.config.profile import Profile, ProfileStore  # noqa: E402
+from autokey_pixel.ui import main_window as mw  # noqa: E402
+
+BOM = b"\xef\xbb\xbf"
+
+
+class _FakeHotkeys:
+    def set(self, *a): ...
+    def clear(self): ...
+    def pause(self): ...
+    def resume(self): ...
+    def record(self, cb): ...
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _no_dialogs(monkeypatch):
+    monkeypatch.setattr(mw, "HotkeyManager", _FakeHotkeys)
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    return shown
+
+
+def _put(store, name, raw):
+    store.profiles_dir.mkdir(parents=True, exist_ok=True)
+    store._path(name).write_bytes(raw)
+
+
+def test_window_applies_profile_saved_with_bom(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    data = json.dumps({"interval_ms": 321, "hold_ms": 77, "repeat_limit": 12, "key_name": "F",
+                       "key_vk": 0x46}).encode()
+    _put(store, "Jogo", BOM + data)
+    store.set_last_used("Jogo")
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    assert w.profile_name == "Jogo"
+    assert (w.interval_spin.value(), w.hold_spin.value(), w.limit_spin.value()) == (321, 77, 12)
+    assert w.key_name == "F"
+    assert w.last_load is not None and not w.last_load.problem
+    w.close()
+
+
+def test_unreadable_profile_warns_and_is_not_overwritten_on_close(app, tmp_path, _no_dialogs):
+    store = ProfileStore(tmp_path)
+    _put(store, "Padrão", b'["nao e um perfil"]')
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    assert w.last_load.unreadable and _no_dialogs  # usuário foi avisado
+    assert "Padrão.json" in w.statusBar().currentMessage()
+    w.close()
+    assert store._path("Padrão").read_bytes() == b'["nao e um perfil"]'
+    assert any(p.name.startswith("Padrão.json.bak") for p in store.profiles_dir.iterdir())
+
+
+def test_explicit_save_after_failure_replaces_the_file(app, tmp_path):
+    store = ProfileStore(tmp_path)
+    _put(store, "Padrão", b"{quebrado")
+    w = mw.MainWindow(ProfileStore(tmp_path))
+    w.interval_spin.setValue(400)
+    w._save()
+    w.close()
+    assert ProfileStore(tmp_path).load("Padrão").interval_ms == 400
+    assert Profile().interval_ms != 400

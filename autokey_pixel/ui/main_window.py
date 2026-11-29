@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -33,6 +35,8 @@ from ..core.hotkeys import HotkeyManager
 from ..core.pixel import PixelSample
 from ..core.repeater import Repeater, RepeatSettings
 from .widgets import HotkeyField, KeyCaptureButton
+
+log = logging.getLogger(__name__)
 
 HISTORY_SIZE = 10
 HOTKEY_FIELDS = ("capture", "toggle", "stop")
@@ -75,6 +79,10 @@ class MainWindow(QMainWindow):
         self.key_name = ""
         self.profile_name = DEFAULT_PROFILE
         self._hotkeys_ok = True
+        # True while the profile on screen came from an unreadable file: the
+        # automatic save on close must not overwrite that file with defaults.
+        self._load_failed = False
+        self.last_load = None
 
         self._build_ui()
         self._connect()
@@ -362,12 +370,37 @@ class MainWindow(QMainWindow):
         if self.repeater.running:
             self._stop()
         self.profile_name = name
-        self._apply_profile(self.store.load(name))
+        try:
+            result = self.store.load_result(name)
+            self.last_load = result
+            self._load_failed = result.unreadable
+            self._apply_profile(result.profile)
+        except Exception as exc:  # noqa: BLE001 - never fail silently in a Qt slot
+            log.exception("Falha ao aplicar o perfil %s", name)
+            self._load_failed = True
+            self.statusBar().showMessage(f"Falha ao carregar o perfil “{name}”: {exc}")
+            self._refresh_profile_combo()
+            return
         self._refresh_profile_combo()
         self._remember_profile()
+        if result.problem:
+            self._notify_profile_problem(result.message(), result.unreadable)
+
+    def _notify_profile_problem(self, message: str, serious: bool) -> None:
+        """Make a load problem visible instead of silently showing defaults."""
+        self.statusBar().showMessage(message)
+        if serious:
+            QMessageBox.warning(self, "Perfil não carregado", message)
 
     def _save(self) -> None:
-        self.profile_name = self.store.save(self.profile_name, self._profile_from_ui())
+        try:
+            self.profile_name = self.store.save(self.profile_name, self._profile_from_ui())
+        except OSError as exc:
+            log.exception("Falha ao salvar o perfil %s", self.profile_name)
+            self.statusBar().showMessage(f"Não foi possível salvar o perfil: {exc}")
+            QMessageBox.warning(self, "Erro ao salvar", str(exc))
+            return
+        self._load_failed = False
         self._remember_profile()
         self.statusBar().showMessage(f"Perfil “{self.profile_name}” salvo.", 3000)
 
@@ -581,8 +614,12 @@ class MainWindow(QMainWindow):
             self.hotkeys.clear()
         except Exception:  # noqa: BLE001
             pass
-        try:
-            self.store.save(self.profile_name, self._profile_from_ui())
-        except OSError:
-            pass
+        if self._load_failed:
+            log.warning("Perfil %s não foi gravado ao fechar: o arquivo original era ilegível.",
+                        self.profile_name)
+        else:
+            try:
+                self.store.save(self.profile_name, self._profile_from_ui())
+            except OSError:
+                log.exception("Falha ao salvar o perfil %s ao fechar", self.profile_name)
         super().closeEvent(e)
