@@ -19,8 +19,8 @@ Não precisa instalar nada: é só executar o `.exe`.
 |---|---|
 | **Captura de pixel** | Hotkey global configurável (padrão `Ctrl+Shift+C`) lê a posição do cursor e a cor do pixel abaixo dele. Mostra X, Y, RGB, HEX, amostra da cor e histórico das últimas 10 capturas (duplo clique copia o HEX). |
 | **Tecla a repetir** | Clique em **● Gravar** e pressione a tecla. Envio por **scan code** (padrão, compatível com jogos DirectInput) ou **virtual key**. |
-| **Tempos** | Intervalo entre envios (padrão **100 ms**) e tempo com a tecla pressionada (padrão **50 ms**). Mostra o ciclo efetivo resultante. |
-| **Jitter** | Variação aleatória ± para o intervalo (padrão **15 ms**) e para o pressionamento (padrão **10 ms**), limitada a 50% do valor base. Distribuição **uniforme** ou **gaussiana limitada**. |
+| **Tempos** | Pausa entre pressionadas (padrão **100 ms**, de 10 ms a 60 min) e tempo com a tecla pressionada (padrão **50 ms**, de 10 ms a 10 s). Os campos aceitam `ms`, `s` e `min` (ex.: `1,5 s`, `2 min`). O ciclo completo é *pressionada + pausa*, e a janela mostra o ciclo efetivo resultante. Abaixo de 20 ms de pressionada aparece um aviso: jogos que leem o teclado uma vez por quadro (16,7 ms a 60 FPS) podem não perceber a tecla. |
+| **Jitter** | Variação aleatória ± para o intervalo (padrão **15 ms**) e para o pressionamento (padrão **10 ms**), limitada a 50% do valor base. Distribuição **uniforme** ou **gaussiana truncada** (sorteia de novo até cair na faixa, sem acumular valores nas bordas). Perfis antigos com valores fora dos novos limites são ajustados na abertura, com aviso. |
 | **Controle** | Hotkey iniciar/parar (padrão `F6`), parada de emergência (padrão `F12`), limite de repetições opcional. |
 | **Perfis** | Salvar / salvar como / excluir, gravados em `%APPDATA%\AutoKeyPixel\profiles\*.json`. O perfil atual é salvo ao fechar. |
 

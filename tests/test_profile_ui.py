@@ -193,3 +193,76 @@ def test_conflict_uses_key_id_not_the_localized_name(app, tmp_path):
     w._set_key("e", "E")
     assert w._conflicts_with_hotkey() is None
     w.close()
+
+
+# --------------------------------------------------------------------- #4: limites na interface
+from autokey_pixel.core import timing as _timing  # noqa: E402
+from autokey_pixel.ui.widgets import format_duration, parse_duration  # noqa: E402
+
+
+@pytest.mark.parametrize("text,ms", [
+    ("250", 250), ("250 ms", 250), ("1,5 s", 1500), ("1.5s", 1500), ("2 min", 120_000),
+    ("45 m", 2_700_000), (" 10 S ", 10_000),
+])
+def test_parse_duration(text, ms):
+    assert parse_duration(text) == ms
+
+
+@pytest.mark.parametrize("text", ["", "abc", "1,5,5", "-3", "2 horas"])
+def test_parse_duration_rejects_garbage(text):
+    assert parse_duration(text) is None
+
+
+def test_format_duration_roundtrips_every_kind_of_value():
+    for ms in (10, 19, 20, 999, 1000, 1500, 1550, 59_999, 60_000, 90_000, 3_600_000):
+        assert parse_duration(format_duration(ms)) == ms
+
+
+def test_spin_ranges_come_from_the_central_limits(app, tmp_path):
+    w = _window(tmp_path, "discard")
+    for spin, key in ((w.interval_spin, "interval_ms"), (w.hold_spin, "hold_ms")):
+        assert (spin.minimum(), spin.maximum()) == _timing.LIMITS[key]
+    w.interval_spin.setValue(10**9)
+    assert w.interval_spin.value() == _timing.LIMITS["interval_ms"][1]
+    w.interval_spin.setValue(0)
+    assert w.interval_spin.value() == _timing.LIMITS["interval_ms"][0]
+    w.close()
+
+
+def test_spin_accepts_typed_units(app, tmp_path):
+    w = _window(tmp_path, "discard")
+    w.interval_spin.lineEdit().setText("2 min")
+    w.interval_spin.interpretText()
+    assert w.interval_spin.value() == 120_000
+    assert w._profile_from_ui().interval_ms == 120_000
+    w.close()
+
+
+def test_jitter_ceiling_follows_the_base_value(app, tmp_path):
+    w = _window(tmp_path, "discard")
+    w.interval_spin.setValue(200)
+    assert w.interval_jit_spin.maximum() == 100
+    w.interval_jit_spin.setValue(10_000)
+    assert w.interval_jit_spin.value() == 100
+    w.hold_spin.setValue(40)
+    assert w.hold_jit_spin.maximum() == 20
+    w.close()
+
+
+def test_short_hold_shows_the_warning(app, tmp_path):
+    w = _window(tmp_path, "discard")
+    w.show()
+    w.hold_spin.setValue(_timing.WARN_HOLD_MS - 1)
+    assert w.hold_warn.isVisible()
+    w.hold_spin.setValue(_timing.WARN_HOLD_MS)
+    assert not w.hold_warn.isVisible()
+    w.close()
+
+
+def test_long_profile_roundtrips_through_the_window(app, tmp_path):
+    ProfileStore(tmp_path).save("Padrão", Profile(interval_ms=45 * 60_000, hold_ms=15))
+    w = _window(tmp_path, "discard")
+    assert w.interval_spin.value() == 45 * 60_000 and w.hold_spin.value() == 15
+    assert "45 min" in w.interval_spin.text()
+    assert not w._is_dirty()
+    w.close()
