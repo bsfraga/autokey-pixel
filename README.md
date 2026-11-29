@@ -36,8 +36,8 @@ chmod +x AutoKeyPixel-linux-x86_64.AppImage
 |---|---|
 | **Captura de pixel** | Hotkey global configurável (padrão `Ctrl+Shift+C`) lê a posição do cursor e a cor do pixel abaixo dele. Mostra X, Y, RGB, HEX, amostra da cor e histórico das últimas 10 capturas (duplo clique copia o HEX). |
 | **Tecla a repetir** | Clique em **● Gravar** e pressione a tecla. Envio por **scan code** (padrão, compatível com jogos DirectInput) ou **virtual key**. |
-| **Tempos** | Intervalo entre envios (padrão **100 ms**) e tempo com a tecla pressionada (padrão **50 ms**). Mostra o ciclo efetivo resultante. |
-| **Jitter** | Variação aleatória ± para o intervalo (padrão **15 ms**) e para o pressionamento (padrão **10 ms**), limitada a 50% do valor base. Distribuição **uniforme** ou **gaussiana limitada**. |
+| **Tempos** | Pausa entre pressionadas (padrão **100 ms**, de 10 ms a 60 min) e tempo com a tecla pressionada (padrão **50 ms**, de 10 ms a 10 s). Os campos aceitam `ms`, `s` e `min` (ex.: `1,5 s`, `2 min`). O ciclo completo é *pressionada + pausa*, e a janela mostra o ciclo efetivo resultante. Abaixo de 20 ms de pressionada aparece um aviso: jogos que leem o teclado uma vez por quadro (16,7 ms a 60 FPS) podem não perceber a tecla. |
+| **Jitter** | Variação aleatória ± para o intervalo (padrão **15 ms**) e para o pressionamento (padrão **10 ms**), limitada a 50% do valor base. Distribuição **uniforme** ou **gaussiana truncada** (sorteia de novo até cair na faixa, sem acumular valores nas bordas). Perfis antigos com valores fora dos novos limites são ajustados na abertura, com aviso. |
 | **Controle** | Hotkey iniciar/parar (padrão `F6`), parada de emergência (padrão `F12`), limite de repetições opcional. |
 | **Perfis** | Salvar / salvar como / excluir, gravados em `%APPDATA%\AutoKeyPixel\profiles\*.json`. O perfil atual é salvo ao fechar. |
 
@@ -47,6 +47,17 @@ chmod +x AutoKeyPixel-linux-x86_64.AppImage
 - **Janelas como administrador:** o Windows bloqueia teclas simuladas enviadas para programas elevados. Se o alvo roda como admin, use o botão **Reiniciar como admin**.
 - **Antivírus:** executáveis PyInstaller que usam hook de teclado às vezes são marcados como suspeitos (falso positivo). O código-fonte e o build estão neste repositório.
 - **Jogos online:** muitos proíbem automação de entrada nos termos de uso, com ou sem jitter. Verifique antes de usar.
+
+## Atualização automática
+
+Por padrão o programa confere, no máximo **uma vez a cada 24 h** (e quando você usa **Ajuda → Verificar atualizações agora**), se há uma [Release](../../releases) mais nova no GitHub. Quando há, baixa o arquivo da sua plataforma em segundo plano, **confere o SHA256** (o `digest` que o próprio GitHub publica, ou o `SHA256SUMS` da Release) e pergunta **"Reiniciar agora?"**. Se você escolher "Mais tarde", ela é instalada na próxima vez que abrir. Nunca instala nem reinicia com a repetição em andamento.
+
+- **Desligar:** desmarque **Atualizar automaticamente** na janela, ou abra com `--no-update` (nenhuma consulta de rede é feita). Fica gravado em `settings.json` (`"auto_update": false`).
+- **Privacidade:** a consulta mostra o seu endereço IP ao GitHub, como qualquer download. Não envia nenhum dado do programa nem do seu uso, e não usa token.
+- **Só aceita HTTPS e hosts do GitHub**, inclusive nos redirecionamentos. O SHA256 garante que o arquivo não foi corrompido ou trocado no caminho; **não** é uma assinatura de quem publicou.
+- **Como instala:** no Windows, o `.exe` em uso é renomeado para `.old`, o novo toma o lugar e o `.old` é apagado na abertura seguinte (se a troca falhar, tudo volta como estava). No AppImage o arquivo é substituído. Em Flatpak, ou se a pasta não permite escrita, o programa só avisa e abre a página da Release.
+- Se o GitHub limitar as consultas (60 por hora por IP, compartilhadas atrás de NAT/VPN), o programa espera o horário informado por ele e não insiste.
+- Quem está na v0.1.0 precisa baixar a primeira versão com atualizador manualmente.
 
 ## Relatar um problema (diagnóstico)
 
