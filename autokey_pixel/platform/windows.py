@@ -210,14 +210,40 @@ def _kb():
 
 
 class KeyboardLibEngine(HotkeyEngine):
-    """Hotkeys globais pela lib ``keyboard`` (hook de baixo nível do Windows)."""
+    """Hotkeys globais pela lib ``keyboard`` (hook de baixo nível do Windows).
+
+    Não usa ``add_hotkey``: ele só dispara quando o conjunto de teclas pressionadas é
+    *exatamente* o da combinação, e a própria tecla repetida (enviada por ``SendInput``)
+    conta como tecla extra, então F12 era ignorado com a tecla pressionada no instante
+    (achado no teste manual). Aqui só importa a tecla do gatilho e os modificadores
+    exigidos, e o gatilho não repete enquanto a tecla é mantida.
+    """
+
+    _ALIASES = {"win": "windows", "esc": "escape"}
 
     def add(self, combo: str, callback: Callable[[], None]) -> object:
-        return _kb().add_hotkey(combo, callback, suppress=False)
+        kb = _kb()
+        parts = [self._ALIASES.get(p, p) for p in (p.strip().lower() for p in combo.split("+")) if p]
+        if not parts:
+            raise ValueError("combinação vazia")
+        trigger, mods = parts[-1], parts[:-1]
+        held = {"down": False}
+
+        def on_event(event) -> None:
+            if event.event_type == "up":
+                held["down"] = False
+                return
+            if held["down"]:
+                return  # auto-repetição da tecla mantida
+            held["down"] = True
+            if all(kb.is_pressed(m) for m in mods):
+                callback()
+
+        return kb.hook_key(trigger, on_event, suppress=False)
 
     def remove(self, handle: object) -> None:
         try:
-            _kb().remove_hotkey(handle)
+            handle()  # ``hook_key`` devolve a função que remove o hook
         except (KeyError, ValueError):
             pass
 
