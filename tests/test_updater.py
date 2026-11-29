@@ -391,3 +391,49 @@ def test_no_update_flag_and_startup_failure_never_blocks(monkeypatch):
 
     monkeypatch.setattr(up, "apply_pending_on_startup", boom)
     assert m._apply_pending_update() is False  # só registra; o programa abre
+
+
+# ------------------------------------------------ certificado (achado no Windows limpo)
+def test_certificate_failure_is_reported_as_such_not_as_offline(settings):
+    net = FakeNet({up.API_URL: up.TlsError("certificado")})
+    res = run_check(settings, net)
+    assert res.status == up.ERROR and "certificado" in res.message.lower()
+    assert settings.get_float("last_check") == 0
+
+
+def test_default_transport_retries_with_certifi_when_system_store_fails(monkeypatch):
+    import ssl
+    import urllib.error
+
+    attempts = []
+
+    class FakeOpener:
+        def __init__(self, ctx):
+            self.ctx = ctx
+
+        def open(self, req, timeout=None):
+            attempts.append(self.ctx)
+            if len(attempts) == 1:
+                raise urllib.error.URLError(ssl.SSLCertVerificationError("unable to get local issuer certificate"))
+            raise urllib.error.HTTPError(req.full_url, 304, "nm", {}, None)
+
+    monkeypatch.setattr(up, "_ssl_contexts", lambda: ["sistema", "certifi"])
+    monkeypatch.setattr(up.urllib.request, "HTTPSHandler", lambda context: context)
+    monkeypatch.setattr(up.urllib.request, "build_opener", lambda *h: FakeOpener(h[-1]))
+    resp = up.default_transport(up.API_URL, {})
+    assert resp.status == 304 and attempts == ["sistema", "certifi"]
+
+
+def test_default_transport_gives_tls_error_when_both_fail(monkeypatch):
+    import ssl
+    import urllib.error
+
+    class Bad:
+        def open(self, req, timeout=None):
+            raise urllib.error.URLError(ssl.SSLCertVerificationError("falhou"))
+
+    monkeypatch.setattr(up, "_ssl_contexts", lambda: [1, 2])
+    monkeypatch.setattr(up.urllib.request, "HTTPSHandler", lambda context: context)
+    monkeypatch.setattr(up.urllib.request, "build_opener", lambda *h: Bad())
+    with pytest.raises(up.TlsError):
+        up.default_transport(up.API_URL, {})

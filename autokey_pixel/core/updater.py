@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -69,6 +70,10 @@ DISABLED, TOO_SOON, UP_TO_DATE, AVAILABLE, RATE_LIMITED, OFFLINE, ERROR = (
 
 class UpdateError(Exception):
     """Falha esperada do updater (rede, digest errado, sem permissão...)."""
+
+
+class TlsError(ConnectionError):
+    """O certificado do servidor não pôde ser verificado (não é "sem rede")."""
 
 
 # ------------------------------------------------------------------ transporte
@@ -123,14 +128,38 @@ def default_transport(url: str, headers: dict[str, str]) -> Response:
     if not is_allowed_url(url):
         raise UpdateError(f"endereço não permitido: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": f"AutoKeyPixel/{__version__}", **headers})
-    opener = urllib.request.build_opener(_SafeRedirect)
+    last: Exception | None = None
+    for context in _ssl_contexts():
+        opener = urllib.request.build_opener(_SafeRedirect, urllib.request.HTTPSHandler(context=context))
+        try:
+            raw = opener.open(req, timeout=TIMEOUT_S)
+            return _UrllibResponse(raw, raw.status, {k.lower(): v for k, v in raw.headers.items()})
+        except urllib.error.HTTPError as exc:
+            return _UrllibResponse(exc, exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()})
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                log.warning("Certificado não verificado com o repositório de certificados atual: %s", reason)
+                last = reason
+                continue  # tenta de novo com o pacote de certificados embutido (certifi)
+            raise ConnectionError(str(reason)) from exc
+    raise TlsError(
+        f"não foi possível verificar o certificado do GitHub ({last}); confira a data e a hora do sistema"
+    ) from last
+
+
+def _ssl_contexts() -> list[ssl.SSLContext]:
+    """Contexto do sistema primeiro; depois o do certifi. Num Windows limpo o repositório do
+    sistema pode ainda não ter a raiz do GitHub (o Windows a baixa sob demanda), o que dava
+    CERTIFICATE_VERIFY_FAILED na primeira checagem (achado no teste manual)."""
+    contexts = [ssl.create_default_context()]
     try:
-        raw = opener.open(req, timeout=TIMEOUT_S)
-        return _UrllibResponse(raw, raw.status, {k.lower(): v for k, v in raw.headers.items()})
-    except urllib.error.HTTPError as exc:
-        return _UrllibResponse(exc, exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()})
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ConnectionError(str(getattr(exc, "reason", exc))) from exc
+        import certifi  # noqa: PLC0415
+
+        contexts.append(ssl.create_default_context(cafile=certifi.where()))
+    except Exception:  # noqa: BLE001 - certifi é um reforço; sem ele só o contexto do sistema
+        pass
+    return contexts
 
 
 # --------------------------------------------------------------------- modelo
@@ -256,6 +285,9 @@ def check(
     log.info("Checando atualização (versão atual %s)…", current)
     try:
         resp = transport(API_URL, headers)
+    except TlsError as exc:
+        log.error("Certificado do GitHub não verificado: %s", exc)
+        return CheckResult(ERROR, message=f"Não foi possível verificar o certificado do GitHub. Confira a data e a hora do sistema. ({exc})")
     except ConnectionError as exc:
         log.warning("Sem rede para checar atualização: %s", exc)
         return CheckResult(OFFLINE, message="Sem conexão para verificar atualizações.")
