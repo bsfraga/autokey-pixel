@@ -16,6 +16,8 @@ log = logging.getLogger(__name__)
 
 def install_help_menu(window: QMainWindow) -> None:
     menu = window.menuBar().addMenu("&Ajuda")
+    window.act_check_update = menu.addAction("Verificar atualizações agora")
+    menu.addSeparator()
     window.act_export_diag = menu.addAction("Exportar diagnóstico…")
     window.act_copy_summary = menu.addAction("Copiar resumo do sistema")
     window.act_open_logs = menu.addAction("Abrir pasta de logs")

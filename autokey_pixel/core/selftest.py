@@ -27,10 +27,49 @@ def _check_profiles() -> str:
     return "perfil gravado e lido"
 
 
+def _check_repeat() -> str:
+    """Uma repetição de verdade (3 ciclos) contra um backend de mentira: pares pressiona/solta."""
+    import threading  # noqa: PLC0415
+
+    from .repeater import Repeater, RepeatSettings  # noqa: PLC0415
+
+    events: list[tuple[str, bool]] = []
+    done = threading.Event()
+    result: list[object] = []
+
+    def on_stopped(count, error):
+        result.extend([count, error])
+        done.set()
+
+    rep = Repeater(lambda key, up, scan: events.append((key, up)), on_stopped=on_stopped)
+    rep.start(RepeatSettings("f5", False, 15, 10, 0, 0, "uniform", limit=3))
+    if not done.wait(5):
+        rep.stop()
+        raise RuntimeError("a repetição de teste não terminou em 5 s")
+    if result[1]:
+        raise RuntimeError(f"erro na repetição de teste: {result[1]}")
+    if events != [("f5", False), ("f5", True)] * 3:
+        raise RuntimeError(f"sequência de teclas inesperada: {events}")
+    return "3 ciclos, cada tecla pressionada e solta"
+
+
 def _check_backend() -> str:
     from ..platform import get_backend  # noqa: PLC0415
 
     b = get_backend()
+    if sys.platform.startswith("linux"):
+        # pynput/Xlib carregam o backend por importação dinâmica: se o PyInstaller não os
+        # empacotou, as hotkeys falham só em X11. Sem $DISPLAY o import falha por outro
+        # motivo (ImportError sem "No module named"), e isso é aceitável aqui.
+        import importlib  # noqa: PLC0415
+
+        for mod in ("pynput.keyboard._xorg", "pynput.mouse._xorg", "Xlib.display"):
+            try:
+                importlib.import_module(mod)
+            except ModuleNotFoundError as exc:
+                raise RuntimeError(f"módulo {mod} ausente do pacote (hotkeys X11 não funcionariam)") from exc
+            except Exception:  # noqa: BLE001 - sem X server; o módulo existe
+                pass
     return f"backend {b.name}"
 
 
@@ -85,6 +124,7 @@ def _check_window() -> str:
 
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("perfis", _check_profiles),
+    ("repetição", _check_repeat),
     ("plataforma", _check_backend),
     ("plugins do Qt", _check_qt_plugins),
     ("janela", _check_window),

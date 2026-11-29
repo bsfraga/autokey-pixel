@@ -7,8 +7,8 @@ import os
 import tempfile
 import threading
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPixmap
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -34,14 +34,15 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config.profile import DEFAULT_PROFILE, LIMITS, Profile, ProfileStore
-from ..core import pixel, timing
+from ..config.settings import SettingsStore
+from ..core import pixel, timing, updater
 from ..core.hotkeys import HotkeyManager
 from ..core.pixel import PixelSample, sample_from_image
 from ..core.repeater import Repeater, RepeatSettings
 from ..platform import get_backend, keys
 from .diagnostics_menu import install_help_menu
 from .picker import PixelPicker
-from .widgets import HotkeyField, KeyCaptureButton
+from .widgets import DurationSpinBox, HotkeyField, KeyCaptureButton, format_duration
 
 log = logging.getLogger(__name__)
 
@@ -72,15 +73,9 @@ class Bridge(QObject):
     count_changed = Signal(int)
     repeater_stopped = Signal(int, object)
     hotkey_recorded = Signal(str, object)
-
-
-def _ms_spin(lo: int, hi: int) -> QSpinBox:
-    s = QSpinBox()
-    s.setRange(lo, hi)
-    s.setSuffix(" ms")
-    s.setSingleStep(5)
-    s.setAccelerated(True)
-    return s
+    update_checked = Signal(object, bool)  # (CheckResult, pedido pelo usuário)
+    update_downloaded = Signal(object, object)  # (UpdateInfo, Path)
+    update_failed = Signal(str, bool)
 
 
 NO_HOTKEY_RECORDING = (
@@ -94,6 +89,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("AutoKey Pixel")
         self.store = store or ProfileStore()
+        self.settings = SettingsStore(self.store.root)
         self.bridge = Bridge()
         self.backend = get_backend()
         self.hotkeys = HotkeyManager()
@@ -112,6 +108,13 @@ class MainWindow(QMainWindow):
         # automatic save on close must not overwrite that file with defaults.
         self._load_failed = False
         self.last_load = None
+        # perfil como estava ao carregar/salvar: serve para saber se há edições pendentes
+        self._baseline: Profile | None = None
+        # atualização baixada e verificada, esperando o usuário (ou a repetição terminar)
+        self._update_ready: tuple[updater.UpdateInfo, object] | None = None
+        self._skip_close_prompt = False
+        self._closing = False
+        self._update_busy = False
 
         self._build_ui()
         install_help_menu(self)
@@ -273,30 +276,51 @@ class MainWindow(QMainWindow):
     def _build_times_box(self) -> QGroupBox:
         box = QGroupBox("Tempos")
         form = QFormLayout(box)
-        self.interval_spin = _ms_spin(*LIMITS["interval_ms"])
-        self.hold_spin = _ms_spin(*LIMITS["hold_ms"])
-        form.addRow("Intervalo entre envios:", self.interval_spin)
+        self.interval_spin = DurationSpinBox(*LIMITS["interval_ms"])
+        self.hold_spin = DurationSpinBox(*LIMITS["hold_ms"])
+        self.interval_spin.setToolTip(
+            "Pausa entre soltar a tecla e apertá-la de novo.\n"
+            "Aceita ms, s e min (ex.: 250, 1,5 s, 2 min).\n"
+            f"De {format_duration(LIMITS['interval_ms'][0])} a {format_duration(LIMITS['interval_ms'][1])}."
+        )
+        self.hold_spin.setToolTip(
+            "Quanto tempo a tecla fica pressionada em cada envio.\n"
+            f"De {format_duration(LIMITS['hold_ms'][0])} a {format_duration(LIMITS['hold_ms'][1])}. "
+            f"Abaixo de {timing.WARN_HOLD_MS} ms alguns jogos podem não perceber."
+        )
+        form.addRow("Pausa entre pressionadas:", self.interval_spin)
         form.addRow("Tempo pressionada:", self.hold_spin)
+        self.hold_warn = QLabel(
+            f"⚠ Abaixo de {timing.WARN_HOLD_MS} ms alguns jogos (que leem o teclado a cada quadro) "
+            "podem não perceber a tecla."
+        )
+        self.hold_warn.setWordWrap(True)
+        self.hold_warn.setStyleSheet("color: #b9770e;")
+        self.hold_warn.setVisible(False)
+        form.addRow(self.hold_warn)
         self.cycle_label = QLabel()
+        self.cycle_label.setToolTip("Ciclo completo = tempo pressionada + pausa entre pressionadas.")
         form.addRow("Ciclo efetivo:", self.cycle_label)
         return box
 
     def _build_jitter_box(self) -> QGroupBox:
         box = QGroupBox("Jitter (variação aleatória ±)")
         form = QFormLayout(box)
-        self.interval_jit_spin = _ms_spin(0, 0)
-        self.hold_jit_spin = _ms_spin(0, 0)
-        self.interval_jit_spin.setToolTip("Máximo: 50% do intervalo.")
-        self.hold_jit_spin.setToolTip("Máximo: 50% do tempo pressionada.")
+        self.interval_jit_spin = DurationSpinBox(0, 0)
+        self.hold_jit_spin = DurationSpinBox(0, 0)
+        pct = int(timing.MAX_JITTER_RATIO * 100)
+        self.interval_jit_spin.setToolTip(f"Máximo: {pct}% da pausa entre pressionadas.")
+        self.hold_jit_spin.setToolTip(f"Máximo: {pct}% do tempo pressionada.")
         self.dist_combo = QComboBox()
         for key, label in timing.DISTRIBUTIONS.items():
             self.dist_combo.addItem(label, key)
         self.dist_combo.setToolTip(
             "Uniforme: qualquer valor na faixa.\n"
-            "Gaussiana: valores concentrados perto do base (mais 'humano')."
+            "Gaussiana: valores concentrados perto do base (mais 'humano'), "
+            "sempre dentro da faixa."
         )
         self.defaults_btn = QPushButton("Restaurar padrões")
-        form.addRow("Intervalo ±", self.interval_jit_spin)
+        form.addRow("Pausa ±", self.interval_jit_spin)
         form.addRow("Pressionada ±", self.hold_jit_spin)
         form.addRow("Distribuição:", self.dist_combo)
         form.addRow(self.defaults_btn)
@@ -354,6 +378,13 @@ class MainWindow(QMainWindow):
         row.addWidget(self.save_as_btn)
         row.addWidget(self.delete_btn)
         row.addStretch(1)
+        self.auto_update_check = QCheckBox("Atualizar automaticamente")
+        self.auto_update_check.setToolTip(
+            "Uma vez por dia o programa consulta as Releases no GitHub e baixa a versão nova, "
+            "conferindo o SHA256. Isso mostra o seu IP ao GitHub. Desmarcado, nenhuma consulta é feita."
+        )
+        self.auto_update_check.setChecked(self.settings.get_bool("auto_update"))
+        row.addWidget(self.auto_update_check)
         self.on_top_check = QCheckBox("Sempre no topo")
         row.addWidget(self.on_top_check)
         self.admin_btn = QPushButton("Reiniciar como admin")
@@ -380,6 +411,11 @@ class MainWindow(QMainWindow):
         b.count_changed.connect(lambda n: self.count_label.setText(f"Enviadas: {n}"))
         b.repeater_stopped.connect(self._on_repeater_stopped)
         b.hotkey_recorded.connect(self._on_hotkey_recorded)
+        b.update_checked.connect(self._on_update_checked)
+        b.update_downloaded.connect(self._on_update_downloaded)
+        b.update_failed.connect(self._on_update_failed)
+        self.auto_update_check.toggled.connect(self._set_auto_update)
+        self.act_check_update.triggered.connect(lambda: self.start_update_check(manual=True))
 
         for name, field in self._hotkey_fields().items():
             field.record_requested.connect(lambda n=name: self._record_hotkey(n))
@@ -398,9 +434,7 @@ class MainWindow(QMainWindow):
         self.limit_inf.toggled.connect(lambda on: self.limit_spin.setEnabled(not on))
         self.start_btn.clicked.connect(self._toggle)
 
-        self.profile_combo.activated.connect(
-            lambda i: self._load_profile(self.profile_combo.itemText(i))
-        )
+        self.profile_combo.activated.connect(self._on_profile_chosen)
         self.save_btn.clicked.connect(self._save)
         self.save_as_btn.clicked.connect(self._save_as)
         self.delete_btn.clicked.connect(self._delete)
@@ -457,6 +491,53 @@ class MainWindow(QMainWindow):
         self._update_cycle()
         self._apply_hotkeys()
 
+    # ------------------------------------------------- alterações não salvas
+    def _is_dirty(self) -> bool:
+        return self._baseline is not None and self._profile_from_ui() != self._baseline
+
+    def _mark_clean(self) -> None:
+        self._baseline = self._profile_from_ui()
+
+    def _ask_unsaved(self, action: str) -> str:
+        """Dialog: "save", "discard" or "cancel" (também ao fechar o diálogo)."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Alterações não salvas")
+        box.setText(f"O perfil “{self.profile_name}” tem alterações não salvas.")
+        box.setInformativeText(f"O que fazer antes de {action}?")
+        save = box.addButton("Salvar", QMessageBox.AcceptRole)
+        discard = box.addButton("Descartar", QMessageBox.DestructiveRole)
+        cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        return "save" if clicked is save else "discard" if clicked is discard else "cancel"
+
+    def _confirm_discard(self, action: str) -> bool:
+        """Decide what happens to pending edits; ``True`` means go ahead with ``action``.
+
+        Salvar grava e segue; Descartar segue sem gravar; Cancelar mantém tudo como está.
+        Sem edições pendentes não pergunta nada.
+        """
+        if not self._is_dirty():
+            return True
+        choice = self._ask_unsaved(action)
+        log.info("Alterações não salvas do perfil %s antes de %s: %s", self.profile_name, action, choice)
+        if choice == "save":
+            self._save()
+            return not self._is_dirty()  # o salvamento pode falhar: então não segue
+        return choice == "discard"
+
+    def _on_profile_chosen(self, index: int) -> None:
+        name = self.profile_combo.itemText(index)
+        if name == self.profile_name:
+            return
+        if not self._confirm_discard("trocar de perfil"):
+            self.profile_combo.setCurrentText(self.profile_name)
+            return
+        self._load_profile(name)
+
     def _refresh_profile_combo(self) -> None:
         self.profile_combo.clear()
         self.profile_combo.addItems(self.store.names())
@@ -476,8 +557,10 @@ class MainWindow(QMainWindow):
             self._load_failed = True
             self.statusBar().showMessage(f"Falha ao carregar o perfil “{name}”: {exc}")
             self._refresh_profile_combo()
+            self._mark_clean()
             return
         self._refresh_profile_combo()
+        self._mark_clean()
         self._remember_profile()
         if result.problem:
             self._notify_profile_problem(result.message(), result.unreadable)
@@ -497,6 +580,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Erro ao salvar", str(exc))
             return
         self._load_failed = False
+        self._mark_clean()
         self._remember_profile()
         self.statusBar().showMessage(f"Perfil “{self.profile_name}” salvo.", 3000)
 
@@ -535,15 +619,21 @@ class MainWindow(QMainWindow):
             "toggle": self.bridge.toggle_requested.emit,
             "stop": self.bridge.stop_requested.emit,
         }
-        try:
-            for name, combo in combos.items():
+        # cada hotkey é vinculada à parte: uma recusada não impede as seguintes
+        failed: dict[str, str] = {}
+        for name, combo in combos.items():
+            try:
                 self.hotkeys.set(name, combo, callbacks[name])
-            self._hotkeys_ok = True
+            except Exception as exc:  # noqa: BLE001 - e.g. unsupported platform
+                log.exception("Falha ao vincular a hotkey %s = %s", name, combo)
+                failed[name] = str(exc) or type(exc).__name__
+        self._hotkeys_ok = not failed
+        if failed:
+            labels = {"capture": "captura", "toggle": "iniciar/parar", "stop": "parada"}
+            detail = "; ".join(f"{labels[n]} ({combos[n]}): {m}" for n, m in failed.items())
+            self.statusBar().showMessage(f"Hotkeys indisponíveis: {detail}")
+        else:
             log.info("Hotkeys vinculadas: %s", combos)
-        except Exception as exc:  # noqa: BLE001 - e.g. unsupported platform
-            log.exception("Falha ao vincular hotkeys %s", combos)
-            self._hotkeys_ok = False
-            self.statusBar().showMessage(f"Hotkeys globais indisponíveis: {exc or type(exc).__name__}")
 
     def _record_hotkey(self, name: str) -> None:
         if not self._hotkeys_ok:
@@ -661,7 +751,13 @@ class MainWindow(QMainWindow):
             self.hold_jit_spin.value(),
         )
         rate = 1000.0 / ((lo + hi) / 2)
-        self.cycle_label.setText(f"{lo:.0f}–{hi:.0f} ms  (~{rate:.1f}/s)")
+        rate_text = f"~{rate:.1f}/s" if rate >= 1 else f"~{rate * 60:.1f}/min"
+        if hi < 10_000:
+            span = f"{lo:.0f}–{hi:.0f} ms"
+        else:
+            span = f"{format_duration(round(lo))}–{format_duration(round(hi))}"
+        self.cycle_label.setText(f"{span}  ({rate_text})")
+        self.hold_warn.setVisible(self.hold_spin.value() < timing.WARN_HOLD_MS)
 
     def _restore_timing_defaults(self) -> None:
         d = Profile()
@@ -679,9 +775,11 @@ class MainWindow(QMainWindow):
         self.key_label.setToolTip(f"Tecla: {key_id}" if key_id else "")
 
     def _conflicts_with_hotkey(self) -> str | None:
-        key = self.key_name.lower()
+        # compara pelo key_id portátil, não pelo nome mostrado (que muda com o idioma
+        # do teclado/sistema); os nomes de hotkey usam espaço onde o key_id usa "_"
+        key = keys.normalize_key_id(self.key_id)
         for label, field in (("iniciar/parar", self.toggle_field), ("emergência", self.stop_field)):
-            if key and key == field.combo():
+            if key and key == keys.normalize_key_id(field.combo()):
                 return label
         return None
 
@@ -726,6 +824,8 @@ class MainWindow(QMainWindow):
     def _on_repeater_stopped(self, count: int, error: object) -> None:
         log.info("Repetição parada: %s envio(s), erro=%s", count, error)
         self._set_running(False)
+        if self._update_ready is not None:
+            self._offer_restart()
         if error:
             self.statusBar().showMessage(f"Repetição interrompida: {error}")
             QMessageBox.warning(self, "Erro ao enviar tecla", str(error))
@@ -754,22 +854,176 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("Elevação cancelada.", 3000)
 
+    # ------------------------------------------------------------- atualização
+    def _set_auto_update(self, on: bool) -> None:
+        try:
+            self.settings.update(auto_update=on)
+        except OSError:
+            log.exception("Não foi possível gravar a opção de atualização automática")
+        log.info("Atualização automática %s", "ligada" if on else "desligada")
+        self.statusBar().showMessage(
+            "Atualização automática ligada." if on else "Atualização automática desligada: nenhuma consulta será feita.",
+            4000,
+        )
+
+    def start_update_check(self, manual: bool = False) -> None:
+        """Consulta o GitHub em outra thread. Automática: respeita a opção e o intervalo de 24 h."""
+        if self._update_busy:
+            if manual:
+                self.statusBar().showMessage("Já estou verificando atualizações…", 3000)
+            return
+        if not manual and not self.settings.get_bool("auto_update"):
+            log.info("Atualização automática desligada: nenhuma consulta feita.")
+            return
+        self._update_busy = True
+        if manual:
+            self.statusBar().showMessage("Verificando atualizações…")
+
+        def work() -> None:
+            try:
+                res = updater.check(self.settings, force=manual)
+            except Exception as exc:  # noqa: BLE001 - nunca perder o erro numa thread
+                log.exception("Falha inesperada ao checar atualização")
+                res = updater.CheckResult(updater.ERROR, message=str(exc))
+            self.bridge.update_checked.emit(res, manual)
+
+        threading.Thread(target=work, name="update-check", daemon=True).start()
+
+    def _on_update_checked(self, res: "updater.CheckResult", manual: bool) -> None:
+        self._update_busy = False
+        if res.status == updater.AVAILABLE and res.info is not None:
+            self._on_update_available(res.info, manual)
+            return
+        if not manual:
+            return  # automática: só o log registra "sem novidade", "sem rede" etc.
+        messages = {
+            updater.UP_TO_DATE: f"Você já está na versão mais recente (v{__version__}).",
+            updater.DISABLED: "Atualização automática desligada.",
+            updater.TOO_SOON: "Verificado há pouco.",
+        }
+        text = messages.get(res.status) or res.message or "Não foi possível verificar atualizações."
+        self.statusBar().showMessage(text, 6000)
+        if res.status not in messages:
+            QMessageBox.information(self, "Atualizações", text)
+        elif res.status == updater.UP_TO_DATE:
+            QMessageBox.information(self, "Atualizações", text)
+
+    def _on_update_available(self, info: "updater.UpdateInfo", manual: bool) -> None:
+        target = updater.detect_target()
+        if self._update_ready is not None and self._update_ready[0].version == info.version:
+            self._offer_restart()
+            return
+        if target.mode != "replace" or target.path is None:
+            self.statusBar().showMessage(f"Nova versão disponível: v{info.version}.", 10000)
+            if manual:
+                self._offer_open_page(info, target.reason)
+            return
+        self.statusBar().showMessage(f"Baixando a atualização v{info.version}…")
+        self._update_busy = True
+
+        def work() -> None:
+            try:
+                dest = updater.staged_path(target.path)
+                path = updater.download(info, dest, should_cancel=lambda: self._closing)
+                updater.remember_pending(self.settings, info, path, updater.sha256_of(path))
+            except updater.UpdateError as exc:
+                log.error("Falha ao baixar a atualização: %s", exc)
+                self.bridge.update_failed.emit(str(exc), manual)
+                return
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Falha inesperada ao baixar a atualização")
+                self.bridge.update_failed.emit(str(exc), manual)
+                return
+            self.bridge.update_downloaded.emit(info, path)
+
+        threading.Thread(target=work, name="update-download", daemon=True).start()
+
+    def _on_update_failed(self, message: str, manual: bool) -> None:
+        self._update_busy = False
+        self.statusBar().showMessage(f"Atualização não concluída: {message}", 10000)
+        if manual:
+            QMessageBox.warning(self, "Atualização", message)
+
+    def _on_update_downloaded(self, info: "updater.UpdateInfo", path: object) -> None:
+        self._update_busy = False
+        self._update_ready = (info, path)
+        self.statusBar().showMessage(f"Atualização v{info.version} pronta.", 10000)
+        self._offer_restart()
+
+    def _ask_restart(self, version: str) -> bool:
+        """Pergunta se reinicia agora; ``False`` = instalar no próximo início."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Atualização pronta")
+        box.setText(f"A versão {version} foi baixada e verificada (SHA256).")
+        box.setInformativeText("Reiniciar agora para instalar? Senão, ela será instalada na próxima vez que abrir.")
+        now = box.addButton("Reiniciar agora", QMessageBox.AcceptRole)
+        box.addButton("Mais tarde", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is now
+
+    def _offer_restart(self) -> None:
+        if self._update_ready is None:
+            return
+        if self.repeater.running:  # nunca reinicia com a repetição ativa
+            self.statusBar().showMessage("Atualização pronta; pergunto quando a repetição parar.", 6000)
+            return
+        info, _path = self._update_ready
+        if self._ask_restart(info.version):
+            self._install_update_now()
+        else:
+            log.info("Atualização v%s fica para o próximo início.", info.version)
+            self._update_ready = None
+
+    def _install_update_now(self) -> None:
+        if self._update_ready is None:
+            return
+        info, path = self._update_ready
+        target = updater.detect_target()
+        if target.path is None or target.mode != "replace":
+            self._offer_open_page(info, target.reason)
+            return
+        if not self._confirm_discard("atualizar"):
+            return  # o arquivo baixado fica guardado para o próximo início
+        try:
+            updater.install(path, target.path)
+        except updater.UpdateError as exc:
+            log.error("Falha ao instalar: %s", exc)
+            QMessageBox.warning(self, "Atualização", f"{exc}\nA versão atual continua instalada.")
+            return
+        self.settings.update(pending_update=None)
+        self._update_ready = None
+        updater.relaunch(target.path)
+        self._skip_close_prompt = True
+        self.close()
+
+    def _offer_open_page(self, info: "updater.UpdateInfo", reason: str) -> None:
+        text = f"Há uma nova versão: v{info.version}."
+        if reason:
+            text += f"\n{reason}"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle("Nova versão")
+        box.setText(text)
+        open_btn = box.addButton("Abrir a página", QMessageBox.AcceptRole)
+        box.addButton("Fechar", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl(info.page_url))
+
     def closeEvent(self, e) -> None:  # noqa: N802
         self.repeater.stop(wait=True)
+        # nada é gravado sem o usuário saber: com edições pendentes, pergunta
+        if not self._skip_close_prompt and not self._confirm_discard("fechar"):
+            e.ignore()
+            return
+        self._closing = True
         try:
             self.hotkeys.clear()
         except Exception:  # noqa: BLE001
-            pass
+            log.exception("Falha ao desvincular hotkeys ao fechar")
         try:
             self.backend.shutdown()
         except Exception:  # noqa: BLE001
             log.exception("Falha ao encerrar o backend")
-        if self._load_failed:
-            log.warning("Perfil %s não foi gravado ao fechar: o arquivo original era ilegível.",
-                        self.profile_name)
-        else:
-            try:
-                self.store.save(self.profile_name, self._profile_from_ui())
-            except OSError:
-                log.exception("Falha ao salvar o perfil %s ao fechar", self.profile_name)
         super().closeEvent(e)

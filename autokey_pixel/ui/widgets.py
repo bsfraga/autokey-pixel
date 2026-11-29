@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QWidget
+from PySide6.QtGui import QKeyEvent, QValidator
+from PySide6.QtWidgets import QAbstractSpinBox, QHBoxLayout, QLineEdit, QPushButton, QSpinBox, QWidget
 
 from ..platform import get_backend, keys
 
@@ -132,3 +134,58 @@ class KeyCaptureButton(QPushButton):
         if self._capturing:
             self._end()
         super().focusOutEvent(e)
+
+
+_DURATION_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(ms|s|seg|min|m)?\s*$", re.IGNORECASE)
+_UNIT_MS = {"": 1.0, "ms": 1.0, "s": 1000.0, "seg": 1000.0, "m": 60_000.0, "min": 60_000.0}
+
+
+def format_duration(ms: int) -> str:
+    """``250 ms``, ``1.5 s``, ``2 min``: o formato mais curto que não perde nenhum ms."""
+    ms = int(ms)
+    if ms >= 60_000 and ms % 60_000 == 0:
+        return f"{ms // 60_000} min"
+    if ms >= 1000 and ms % 1000 == 0:
+        return f"{ms // 1000} s"
+    if ms >= 1000 and ms % 100 == 0:
+        return f"{ms / 1000:.1f} s".replace(".", ",")
+    return f"{ms} ms"
+
+
+def parse_duration(text: str) -> int | None:
+    """Inverso de ``format_duration``; número sem unidade vale ms. ``None`` se inválido."""
+    m = _DURATION_RE.match(text or "")
+    if not m:
+        return None
+    value = float(m.group(1).replace(",", ".")) * _UNIT_MS[(m.group(2) or "").lower()]
+    return int(round(value))
+
+
+class DurationSpinBox(QSpinBox):
+    """Spin box in milliseconds that shows and accepts ``ms``, ``s`` and ``min``.
+
+    The value is always an integer number of ms (what the profile stores); only the
+    text is friendlier, so an interval of several minutes stays readable.
+    """
+
+    def __init__(self, lo: int, hi: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setRange(lo, hi)
+        self.setAccelerated(True)
+        self.setKeyboardTracking(False)
+        self.setStepType(QAbstractSpinBox.AdaptiveDecimalStepType)
+
+    def textFromValue(self, value: int) -> str:  # noqa: N802
+        return format_duration(value)
+
+    def valueFromText(self, text: str) -> int:  # noqa: N802
+        v = parse_duration(text)
+        return self.value() if v is None else max(self.minimum(), min(self.maximum(), v))
+
+    def validate(self, text: str, pos: int):  # noqa: A003
+        if parse_duration(text) is not None:
+            return QValidator.Acceptable, text, pos
+        # enquanto digita ("1,", "2 m") ainda é intermediário
+        if re.match(r"^\s*\d*[.,]?\d*\s*[a-zA-Z]*\s*$", text or ""):
+            return QValidator.Intermediate, text, pos
+        return QValidator.Invalid, text, pos

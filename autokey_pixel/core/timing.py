@@ -13,6 +13,18 @@ DISTRIBUTIONS = {UNIFORM: "Uniforme", GAUSSIAN: "Gaussiana limitada"}
 MIN_MS = 1.0
 MAX_JITTER_RATIO = 0.5  # jitter may be at most 50% of the base value
 
+# Única fonte dos limites (ms; repetições em unidades): perfil, interface e testes derivam daqui.
+LIMITS = {
+    "interval_ms": (10, 3_600_000),  # 10 ms a 60 min
+    "hold_ms": (10, 10_000),  # mínimo 10 ms; abaixo de WARN_HOLD_MS avisa
+    "repeat_limit": (0, 1_000_000),  # 0 = infinito
+}
+# Jogos costumam ler o teclado uma vez por quadro (16,7 ms a 60 FPS): pressionadas mais
+# curtas que ~2 quadros podem passar despercebidas. Só aviso, não bloqueio.
+WARN_HOLD_MS = 20
+
+_MAX_RESAMPLE = 64
+
 
 def max_jitter(base_ms: float) -> int:
     return int(base_ms * MAX_JITTER_RATIO)
@@ -27,8 +39,9 @@ def jitter(
     """Return ``base_ms`` shifted by a random offset in ``[-amplitude, +amplitude]``.
 
     * uniform: every offset in the range is equally likely.
-    * gaussian: normal distribution with sigma = amplitude / 2, clamped to the range
-      (values cluster around the base, closer to human timing).
+    * gaussian: normal distribution with sigma = amplitude / 2, truncated to the range by
+      resampling (values cluster around the base, closer to human timing; nothing piles
+      up on the edges, which clamping would do to ~4.5% of the values).
 
     The result is never below ``MIN_MS``.
     """
@@ -37,8 +50,12 @@ def jitter(
     if amplitude_ms == 0:
         offset = 0.0
     elif distribution == GAUSSIAN:
-        offset = rng.gauss(0.0, amplitude_ms / 2.0)
-        offset = max(-amplitude_ms, min(amplitude_ms, offset))
+        for _ in range(_MAX_RESAMPLE):
+            offset = rng.gauss(0.0, amplitude_ms / 2.0)
+            if -amplitude_ms <= offset <= amplitude_ms:
+                break
+        else:  # praticamente impossível (0,045^64); mantém a garantia da faixa
+            offset = rng.uniform(-amplitude_ms, amplitude_ms)
     elif distribution == UNIFORM:
         offset = rng.uniform(-amplitude_ms, amplitude_ms)
     else:
