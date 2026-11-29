@@ -29,11 +29,7 @@ READ_ENCODING = "utf-8-sig"
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                      *(f"LPT{i}" for i in range(1, 10))}
 
-LIMITS = {
-    "interval_ms": (10, 60_000),
-    "hold_ms": (1, 5_000),
-    "repeat_limit": (0, 1_000_000),
-}
+LIMITS = timing.LIMITS  # definidos em core/timing.py (única fonte)
 
 
 @dataclass
@@ -271,16 +267,11 @@ class ProfileStore:
             pass
 
     def last_used(self) -> str:
-        try:
-            data = json.loads(self.settings_file.read_text(encoding=READ_ENCODING))
-        except (OSError, ValueError) as exc:
-            if self.settings_file.exists():
-                log.error("settings.json ilegível (%s): %s", self.settings_file, exc)
-            return DEFAULT_PROFILE
-        if not isinstance(data, dict):
-            log.error("settings.json ilegível (%s): conteúdo não é um objeto JSON.", self.settings_file)
-            return DEFAULT_PROFILE
-        return str(data.get("last_profile") or DEFAULT_PROFILE)
+        from .settings import SettingsStore  # noqa: PLC0415 - settings importa deste módulo
+
+        return str(SettingsStore(self.root).get("last_profile") or DEFAULT_PROFILE)
 
     def set_last_used(self, name: str) -> None:
-        _atomic_write(self.settings_file, json.dumps({"last_profile": self._safe(name)}, ensure_ascii=False))
+        from .settings import SettingsStore  # noqa: PLC0415
+
+        SettingsStore(self.root).update(last_profile=self._safe(name))
