@@ -29,11 +29,7 @@ READ_ENCODING = "utf-8-sig"
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                      *(f"LPT{i}" for i in range(1, 10))}
 
-LIMITS = {
-    "interval_ms": (10, 60_000),
-    "hold_ms": (1, 5_000),
-    "repeat_limit": (0, 1_000_000),
-}
+LIMITS = timing.LIMITS  # definidos em core/timing.py (única fonte)
 
 
 @dataclass
