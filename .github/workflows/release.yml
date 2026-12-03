@@ -55,6 +55,11 @@ jobs:
     needs: check
     if: needs.check.outputs.needed == 'true'
     uses: ./.github/workflows/build.yml
+    with:
+      # Assina só quando a conta SignPath já foi configurada (variável do repositório).
+      sign: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    secrets:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
 
   draft:
     name: Criar rascunho da Release
