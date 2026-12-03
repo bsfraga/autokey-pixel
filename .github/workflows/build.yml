@@ -4,6 +4,14 @@ name: Build
 # release.yml (main e tags), que reaproveita os binários exatos gerados aqui.
 on:
   workflow_call:
+    inputs:
+      sign:
+        description: "Assinar o .exe via SignPath (exige a variável SIGNPATH_ORGANIZATION_ID e o segredo SIGNPATH_API_TOKEN)"
+        type: boolean
+        default: false
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
     outputs:
       version:
         description: "Versão (autokey_pixel.__version__) compilada"
@@ -131,12 +139,53 @@ jobs:
           from autokey_pixel.ui.main_window import MainWindow;
           w = MainWindow(); w.show(); app.processEvents(); w.close(); print('UI ok')"
 
+      # Nome do produto e versão ficam gravados no .exe (a SignPath exige; o Windows mostra nas propriedades).
+      - name: Gerar metadados de versão do .exe
+        run: python packaging/windows/make_version_info.py "$env:RUNNER_TEMP\version_info.txt"
+
       - name: Gerar executável (PyInstaller)
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name AutoKeyPixel
+          --version-file "$env:RUNNER_TEMP\version_info.txt"
           --collect-submodules keyboard
           run.py
+
+      # ---- Assinatura de código (SignPath Foundation) ----
+      # Só roda quando o release.yml pede (sign) e a conta SignPath está configurada; fora disso o
+      # build segue sem assinar, como antes. Ver docs/ASSINATURA.md.
+      - name: Enviar .exe sem assinatura (entrada da SignPath)
+        id: unsigned
+        if: inputs.sign && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: AutoKeyPixel-unsigned
+          path: dist/AutoKeyPixel.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # Fica esperando a aprovação manual da assinatura (política release-signing da SignPath).
+      - name: Assinar o .exe (SignPath)
+        if: inputs.sign && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'autokey-pixel' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Trocar pelo .exe assinado e conferir a assinatura
+        if: inputs.sign && vars.SIGNPATH_ORGANIZATION_ID != ''
+        run: |
+          Copy-Item signed/AutoKeyPixel.exe dist/AutoKeyPixel.exe -Force
+          $sig = Get-AuthenticodeSignature dist/AutoKeyPixel.exe
+          $sig | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+          if ($sig.Status -ne 'Valid') { throw "assinatura inválida: $($sig.Status)" }
+          "### Assinatura do .exe`n`nStatus: **$($sig.Status)**`nCertificado: ``$($sig.SignerCertificate.Subject)``" >> $env:GITHUB_STEP_SUMMARY
 
       # O .exe é "windowed" (sem console): o resultado vai para um arquivo, nunca para uma caixa de diálogo.
       - name: Selftest do .exe

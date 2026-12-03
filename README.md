@@ -130,6 +130,15 @@ Pontos de projeto:
 - A tecla é **sempre liberada** ao parar, mesmo se a parada ocorrer no meio do pressionamento.
 - A espera usa `time.sleep` (timer de alta resolução no Windows desde o Python 3.11) em fatias de 10 ms contra um prazo em `perf_counter`. Isso dá precisão de milissegundos e parada quase instantânea.
 
+## Política de assinatura de código
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- O `AutoKeyPixel.exe` das Releases é compilado no GitHub Actions a partir deste repositório e assinado com o certificado da SignPath Foundation, que aparece como publicador.
+- Papéis: autor, revisor e aprovador de cada release: [@bsfraga](https://github.com/bsfraga). Toda assinatura exige aprovação manual.
+- Privacidade: o programa não envia dados a servidores externos, exceto a consulta de atualização ao GitHub (veja *Atualização automática*).
+- Detalhes técnicos: [docs/ASSINATURA.md](docs/ASSINATURA.md).
+
 ## Licença
 
 MIT
