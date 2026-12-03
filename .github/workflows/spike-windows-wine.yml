@@ -1,0 +1,70 @@
+name: Spike Windows, Wine e X11 (descartavel)
+
+on:
+  push:
+    branches: [claude/project-thread-34rvbq]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-nativo:
+    name: Windows (runner hospedado)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install keyboard==0.13.5
+      - name: Sondar SendInput, hook, GetPixel
+        env:
+          PYTHONPATH: .
+        run: python spike/win_probe.py
+
+  windows-wine:
+    name: Windows sob Wine (Ubuntu + Xvfb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Instalar Wine e Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64 xvfb unzip
+          wine --version || true
+      - name: Python embutido do Windows + dependencias
+        run: |
+          curl -fsSL -o py.zip https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
+          mkdir pyemb
+          unzip -q py.zip -d pyemb
+          pip download keyboard==0.13.5 --no-deps -d wheels
+          unzip -q -o wheels/keyboard-*.whl -d pyemb
+          cp -r autokey_pixel pyemb/
+          cp spike/win_probe.py pyemb/
+          cat pyemb/python312._pth
+      - name: Rodar a sonda sob Wine
+        continue-on-error: true
+        env:
+          WINEDEBUG: "-all"
+          WINEDLLOVERRIDES: "mscoree,mshtml="
+          WINEPREFIX: ${{ runner.temp }}/wineprefix
+        run: |
+          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" wine pyemb/python.exe pyemb/win_probe.py
+
+  linux-x11:
+    name: Linux X11 (Xvfb + pynput)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+          pip install pynput
+      - name: Sondar pynput e python-xlib
+        env:
+          PYTHONPATH: .
+        run: timeout 120 xvfb-run -a -s "-screen 0 1280x720x24" python spike/x11_probe.py
